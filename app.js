@@ -135,7 +135,8 @@ function defaultSettings() {
     dateStyle: D.dateStyle || 'ad',
     defaultNotes: D.defaultNotes || '',
     showStamp: true,
-    stamp: ''
+    stamp: '',
+    stampPwd: null   // { salt, hash }，不存明碼
   };
 }
 function loadSettings() {
@@ -243,6 +244,9 @@ function renderSeller() {
   $('#qDate').addEventListener('input', e => { q.date = e.target.value; $('#qDateText').textContent = formatDate(q.date); changed(); });
   const img = $('#stampImg');
   if (settings.stamp && settings.showStamp) { img.src = settings.stamp; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); }
+  $('#stampHint').textContent = !settings.stamp ? '（尚未上傳公司章）'
+    : !settings.showStamp ? '（列印時不加蓋公司章）'
+    : settings.stampPwd ? '🔒 列印時輸入密碼後加蓋公司章' : '列印時自動加蓋公司章';
 }
 
 function renderForm() {
@@ -374,13 +378,62 @@ function setPrintTitle() {
   const parts = ['報價單', q.customer.name.trim(), q.no.trim()].filter(Boolean);
   document.title = parts.join('_').replace(/[\\/:*?"<>|]/g, '-');
 }
-window.addEventListener('beforeprint', setPrintTitle);
-window.addEventListener('afterprint', () => { document.title = '報價單系統'; });
+// 沒設密碼時，任何方式列印（含 Ctrl+P）都會蓋章；有設密碼時，只有通過密碼確認的那一次才會蓋章
+window.addEventListener('beforeprint', () => { setPrintTitle(); if (!settings.stampPwd) document.body.classList.add('stamp-ok'); });
+window.addEventListener('afterprint', () => { document.title = '報價單系統'; document.body.classList.remove('stamp-ok'); });
 
+function printNow(withStamp) {
+  document.body.classList.toggle('stamp-ok', withStamp);
+  setTimeout(() => window.print(), 50);
+}
 async function doPrint() {
   $$('#rows textarea').forEach(autosize); autosize($('#notes'));
   await save(true);   // 先自動儲存（雲端失敗會顯示提示，但仍可列印）
-  setTimeout(() => window.print(), 50);
+  if (settings.showStamp && settings.stamp && settings.stampPwd) {
+    $('#pwdInput').value = ''; $('#pwdErr').textContent = '';
+    $('#dlgPwd').showModal(); $('#pwdInput').focus();
+  } else printNow(true);
+}
+
+/* ================= 蓋章密碼 ================= */
+async function hashPwd(salt, pwd) {
+  if (!(window.crypto && crypto.subtle)) throw new Error('這個瀏覽器環境不支援密碼功能，請改用 https 網址或較新的瀏覽器');
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + '|' + pwd));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function checkPwd(pwd) {
+  const p = settings.stampPwd;
+  return !!p && (await hashPwd(p.salt, pwd)) === p.hash;
+}
+function bindPwd() {
+  const ok = async () => {
+    try {
+      if (await checkPwd($('#pwdInput').value)) { $('#dlgPwd').close(); printNow(true); }
+      else { $('#pwdErr').textContent = '密碼不正確'; $('#pwdInput').select(); }
+    } catch (e) { $('#pwdErr').textContent = e.message; }
+  };
+  $('#btnPwdOk').addEventListener('click', ok);
+  $('#pwdInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+  $('#btnPwdNoStamp').addEventListener('click', () => { $('#dlgPwd').close(); printNow(false); });
+
+  $('#btnPwdSet').addEventListener('click', async () => {
+    try {
+      const nw = $('#pwdNew').value;
+      if (nw.length < 4) { toast('新密碼至少 4 碼'); return; }
+      if (settings.stampPwd && !(await checkPwd($('#pwdCur').value))) { toast('目前密碼不正確'); return; }
+      const salt = uid();
+      settings.stampPwd = { salt, hash: await hashPwd(salt, nw) };
+      $('#pwdNew').value = ''; $('#pwdCur').value = '';
+      persistSettings(); fillSettings(); toast('已設定蓋章密碼');
+    } catch (e) { toast(e.message); }
+  });
+  $('#btnPwdClear').addEventListener('click', async () => {
+    try {
+      if (!(await checkPwd($('#pwdCur').value))) { toast('請先在「目前密碼」輸入正確的密碼'); return; }
+      settings.stampPwd = null; $('#pwdCur').value = '';
+      persistSettings(); fillSettings(); toast('已移除蓋章密碼');
+    } catch (e) { toast(e.message); }
+  });
 }
 
 /* ================= 歷史紀錄 ================= */
@@ -454,6 +507,9 @@ function fillSettings() {
   const p = $('#stampPreview');
   if (settings.stamp) { p.src = settings.stamp; p.hidden = false; } else { p.hidden = true; p.removeAttribute('src'); }
   renderCustManage();
+  const hasPwd = !!settings.stampPwd;
+  $('#pwdState').textContent = hasPwd ? '🔒 已設定蓋章密碼：列印時需輸入密碼才會加蓋公司章' : '未設定蓋章密碼：列印時直接加蓋公司章';
+  $('#pwdCurWrap').hidden = !hasPwd; $('#btnPwdClear').hidden = !hasPwd;
 }
 let settingsTimer = null;
 function persistSettings() { store.set(KEY.settings, settings); renderSeller(); scheduleSettingsPush(); }
@@ -640,7 +696,7 @@ function init() {
     while (q.items.length < MIN_ROWS) q.items.push({ name: '', qty: '', price: '' });
   } else { q = blankQuote(); dirty = false; }
 
-  bindForm(); bindHistory(); bindSettings();
+  bindForm(); bindHistory(); bindSettings(); bindPwd();
   renderForm(); setStatus(); fit();
   window.addEventListener('resize', fit);
   if (gh.on()) cloudPull(false);   // 開啟網頁時，向 GitHub 取得最新的客戶、設定、歷史紀錄

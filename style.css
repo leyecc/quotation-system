@@ -8,6 +8,7 @@
   --title-font: "DFKai-SB", "標楷體", "BiauKai", "Noto Serif TC", "Noto Serif CJK TC", "Noto Serif CJK JP", serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body { background: var(--bg); color: var(--ink); font-family: var(--body-font); font-size: 12pt; line-height: 1.5; }
 
@@ -119,8 +120,9 @@ tr:hover button.del, button.del:focus { opacity: 1; }
 .foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 6mm; margin-bottom: 4mm; gap: 8mm; }
 .seller div { line-height: 1.55; }
 .seller input[type=date] { font: inherit; border-bottom-color: transparent; padding: 0; }
-.stamp { width: 40mm; height: auto; display: block; margin-right: 4mm; }
-.stamp[hidden] { display: none; }
+.stamp-slot { width: 40mm; margin-right: 4mm; flex: none; }
+.stamp { width: 100%; height: auto; display: none; }   /* 畫面上不顯示，只在列印（通過密碼確認後）出現 */
+.stamp-hint { border: 1px dashed #cbd5e1; border-radius: 6px; color: #94a3b8; font-size: 12px; text-align: center; padding: 16px 4px; line-height: 1.4; }
 .print-only { display: none; }
 
 /* ---------- 對話框 ---------- */
@@ -163,6 +165,11 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: #111827; color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 14px; opacity: 0; pointer-events: none; transition: .25s; z-index: 50; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+.dlg-sm { width: min(420px, 94vw); }
+.pwd-box { margin-top: 12px; padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f8fafc; }
+.pwd-state { font-weight: 600; margin-bottom: 8px; }
+.pwd-err { min-height: 1.4em; margin: 6px 0; }
+
 /* ---------- 列印 ---------- */
 @page { size: A4; margin: 0; }
 @media print {
@@ -178,6 +185,7 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
   input::placeholder, textarea::placeholder { color: transparent; }
   td.c-name textarea { padding: 3px 2px; }
   button.del { display: none !important; }
+  body.stamp-ok .stamp:not([hidden]) { display: block; }
 }
 @media (max-width: 640px) {
   .grid { grid-template-columns: 1fr; }

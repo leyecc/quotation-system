@@ -67,7 +67,10 @@
 
     <div class="foot">
       <div class="seller" id="seller"></div>
-      <img class="stamp" id="stampImg" alt="公司章" hidden>
+      <div class="stamp-slot">
+        <img class="stamp" id="stampImg" alt="公司章" hidden>
+        <div class="stamp-hint no-print" id="stampHint"></div>
+      </div>
     </div>
 
   </td></tr></tbody>
@@ -143,9 +146,22 @@
       <img id="stampPreview" alt="" hidden>
       <div>
         <input id="stampFile" type="file" accept="image/*">
-        <label class="chk"><input type="checkbox" id="showStamp"> 報價單上顯示公司章</label>
+        <label class="chk"><input type="checkbox" id="showStamp"> 列印 / 存成 PDF 時自動加蓋公司章</label>
         <button type="button" id="btnStampClear" class="link">移除公司章</button>
       </div>
+    </div>
+
+    <div class="pwd-box">
+      <div class="pwd-state" id="pwdState"></div>
+      <div class="grid">
+        <label id="pwdCurWrap">目前密碼<input type="password" id="pwdCur" autocomplete="off"></label>
+        <label>新密碼（至少 4 碼）<input type="password" id="pwdNew" autocomplete="new-password"></label>
+      </div>
+      <div class="btn-row">
+        <button type="button" id="btnPwdSet">設定 / 變更蓋章密碼</button>
+        <button type="button" id="btnPwdClear" class="link danger">移除密碼</button>
+      </div>
+      <p class="hint">設定後，按「列印」時要輸入密碼才會加蓋公司章，避免別人在這台電腦隨意蓋章。請用專用的簡單密碼，不要用其他帳號的密碼。</p>
     </div>
 
     <h3>客戶資料</h3>
@@ -163,6 +179,20 @@
 
     <div class="btn-row end">
       <button type="button" id="btnSettingsReset" class="link danger">還原設定為預設值</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- ===== 蓋章密碼確認 ===== -->
+<dialog id="dlgPwd" class="no-print dlg-sm">
+  <form method="dialog" class="dlg-head"><h2>確認蓋章</h2><button class="x" aria-label="關閉">✕</button></form>
+  <div class="dlg-body">
+    <p>這張報價單會自動加蓋公司章，請輸入蓋章密碼。</p>
+    <input type="password" id="pwdInput" autocomplete="off" aria-label="蓋章密碼">
+    <div id="pwdErr" class="warn pwd-err"></div>
+    <div class="btn-row">
+      <button type="button" id="btnPwdOk" class="primary">確認並列印</button>
+      <button type="button" id="btnPwdNoStamp">不蓋章列印</button>
     </div>
   </div>
 </dialog>
