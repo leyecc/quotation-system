@@ -11,7 +11,6 @@ window.QUOTE_DEFAULTS = {
     email: 'rex.leyecc@gmail.com'
   },
   taxRate: 5,          // 營業稅率 (%)
-  numberPrefix: '',    // 報價單編號前綴，例如 'Q' 會產生 Q20261130-01
   dateStyle: 'ad',     // 'ad' 西元 / 'roc' 民國
   defaultNotes: ''     // 預設備註，例如：報價有效期限 30 日；付款方式：月結 30 天
 };

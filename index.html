@@ -16,6 +16,7 @@
     <button id="btnNew" type="button">＋ 新增</button>
     <button id="btnSave" type="button" class="primary">儲存</button>
     <button id="btnPrint" type="button">列印 / 存成 PDF</button>
+    <button id="btnLedger" type="button">總表</button>
     <button id="btnHistory" type="button">歷史紀錄</button>
     <button id="btnSettings" type="button">設定</button>
   </div>
@@ -79,6 +80,46 @@
 </div>
 </main>
 
+<!-- ===== 總表 ===== -->
+<section id="viewLedger" class="ledger no-print">
+  <div class="lg-head">
+    <h2>報價單總表</h2>
+    <div class="lg-filters">
+      <input id="lgSearch" type="search" placeholder="搜尋編號、客戶、統編、備註…">
+      <select id="lgMonth" aria-label="月份"></select>
+      <select id="lgAgree" aria-label="客戶同意"></select>
+      <select id="lgPay" aria-label="付款確認"></select>
+      <button type="button" id="btnLgCsv">匯出 CSV（Excel）</button>
+    </div>
+  </div>
+  <div id="lgSummary" class="lg-summary"></div>
+  <div class="lg-wrap">
+    <table class="lg-table">
+      <thead>
+        <tr>
+          <th data-sort="no" class="sortable">報價單編號</th>
+          <th data-sort="date" class="sortable">報價日期</th>
+          <th data-sort="name" class="sortable">客戶名稱</th>
+          <th>統一編號</th>
+          <th data-sort="total" class="sortable">報價總金額</th>
+          <th>客戶同意</th>
+          <th>活動日期時間</th>
+          <th>付款確認</th>
+          <th>已收金額</th>
+          <th>未收餘額</th>
+          <th>發票號碼</th>
+          <th>備註</th>
+          <th>已列印</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="lgBody"></tbody>
+    </table>
+    <div id="lgEmpty" class="empty" hidden>還沒有報價單。填好報價單並按「列印」或「儲存」後，就會出現在這裡。</div>
+  </div>
+  <p class="hint">報價總金額為含稅合計。修改任何欄位會自動儲存；列印過的報價單會記錄列印日期。</p>
+</section>
+
 <!-- ===== 歷史紀錄 ===== -->
 <dialog id="dlgHistory" class="no-print">
   <form method="dialog" class="dlg-head"><h2>歷史紀錄</h2><button class="x" aria-label="關閉">✕</button></form>
@@ -130,7 +171,6 @@
     <h3>報價單預設</h3>
     <div class="grid">
       <label>預設營業稅率 (%)<input data-s="taxRate" inputmode="decimal"></label>
-      <label>編號前綴（例：Q）<input data-s="prefix" maxlength="8"></label>
       <label>日期顯示
         <select data-s="dateStyle">
           <option value="ad">西元（2026/11/30）</option>

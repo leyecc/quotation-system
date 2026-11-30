@@ -131,7 +131,7 @@ function defaultSettings() {
   return {
     seller: { name: '', taxId: '', address: '', contact: '', phone: '', email: '', ...(D.seller || {}) },
     taxRate: D.taxRate ?? 5,
-    prefix: D.numberPrefix || '',
+    counters: {},     // 各月份已使用過的最大序號，例如 { '2611': 7 }，刪除報價單後號碼也不會重複使用
     dateStyle: D.dateStyle || 'ad',
     defaultNotes: D.defaultNotes || '',
     showStamp: true,
@@ -150,23 +150,37 @@ let q;            // 目前編輯中的報價單
 let dirty = false;
 
 const blankItems = n => Array.from({ length: n }, () => ({ name: '', qty: '', price: '' }));
+// 編號規則：yymm + 兩位數序號，例如 261101 = 2026 年 11 月第 1 件（每月重新從 01 開始）
+const ymOf = date => String(date || today()).slice(2, 4) + String(date || today()).slice(5, 7);
 function nextNo(date) {
-  const base = settings.prefix + date.replace(/-/g, '');
-  let max = 0;
-  for (const x of store.get(KEY.quotes, [])) {
-    const m = String(x.no || '').match(new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-(\\d+)$'));
-    if (m) max = Math.max(max, +m[1]);
-  }
-  return `${base}-${pad2(max + 1)}`;
+  const ym = ymOf(date), re = new RegExp('^' + ym + '(\\d{2,})$');
+  let max = settings.counters?.[ym] || 0;
+  for (const x of store.get(KEY.quotes, [])) { const m = String(x.no || '').match(re); if (m) max = Math.max(max, +m[1]); }
+  return ym + pad2(max + 1);
 }
+function bumpCounter(no) {   // 儲存 / 列印後記錄「這個月已用到第幾號」
+  const m = String(no || '').match(/^(\d{4})(\d{2,})$/); if (!m) return;
+  const n = +m[2];
+  if ((settings.counters?.[m[1]] || 0) >= n) return;
+  settings.counters = { ...(settings.counters || {}), [m[1]]: n };
+  store.set(KEY.settings, settings); scheduleSettingsPush();
+}
+
+// 總表追蹤欄位
+const AGREE = ['待回覆', '洽談中', '客戶同意', '未成交'];
+const PAY = ['未收款', '已收訂金', '已收全額'];
+const defTrack = () => ({ agree: AGREE[0], event: '', pay: PAY[0], paid: '', invoice: '', note: '' });
+const tk = x => ({ ...defTrack(), ...(x.track || {}) });
+
 function blankQuote() {
   const date = today();
   return {
-    id: uid(), no: nextNo(date), date,
+    id: uid(), no: nextNo(date), auto: true, date,
     customer: { name: '', taxId: '', address: '', phone: '' },
     items: blankItems(MIN_ROWS),
     taxRate: settings.taxRate,
     notes: settings.defaultNotes,
+    track: defTrack(), printedAt: null,
     createdAt: Date.now(), updatedAt: Date.now()
   };
 }
@@ -241,7 +255,12 @@ function renderSeller() {
   $('#seller').innerHTML = rows.join('');
   $('#qDate').value = q.date;
   $('#qDateText').textContent = formatDate(q.date);
-  $('#qDate').addEventListener('input', e => { q.date = e.target.value; $('#qDateText').textContent = formatDate(q.date); changed(); });
+  $('#qDate').addEventListener('input', e => {
+    q.date = e.target.value; $('#qDateText').textContent = formatDate(q.date);
+    // 還沒儲存過、且編號是自動產生的，換月份時重新取號（例如改成 12 月 → 2612xx）
+    if (q.date && q.auto && !store.get(KEY.quotes, []).some(x => x.id === q.id)) { q.no = nextNo(q.date); $('#quoteNo').value = q.no; }
+    changed();
+  });
   const img = $('#stampImg');
   if (settings.stamp && settings.showStamp) { img.src = settings.stamp; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); }
   $('#stampHint').textContent = !settings.stamp ? '（尚未上傳公司章）'
@@ -290,7 +309,7 @@ function changed() {
 /* ================= 事件：表單 ================= */
 function bindForm() {
   const bind = (sel, fn) => $(sel).addEventListener('input', e => { fn(e.target.value); changed(); });
-  bind('#quoteNo', v => q.no = v);
+  bind('#quoteNo', v => { q.no = v; q.auto = false; });
   bind('#custName', v => q.customer.name = v);
   bind('#custTaxId', v => { q.customer.taxId = v; checkTaxId(); });
   bind('#custAddress', v => q.customer.address = v);
@@ -340,7 +359,8 @@ async function save(quiet) {
   if (saving) return false;
   const quotes = store.get(KEY.quotes, []);
   const dup = quotes.find(x => x.no === q.no && x.id !== q.id);
-  if (dup && !quiet && !confirm(`報價單編號「${q.no}」已被另一張報價單使用，仍要儲存嗎？`)) return false;
+  if (dup && q.auto) { q.no = nextNo(q.date); $('#quoteNo').value = q.no; }   // 自動編號撞號（例如另一台電腦剛用掉），自動換下一號
+  else if (dup && !quiet && !confirm(`報價單編號「${q.no}」已被另一張報價單使用，仍要儲存嗎？`)) return false;
   q.updatedAt = Date.now();
   const copy = clone(q);
   const name = q.customer.name.trim();
@@ -361,12 +381,13 @@ async function save(quiet) {
   if (idx >= 0) quotes[idx] = copy; else quotes.push(copy);
   if (!store.set(KEY.quotes, quotes)) return false;
   if (name) { const cs = store.get(KEY.customers, {}); cs[name] = cust; store.set(KEY.customers, cs); renderCustList(); }
+  bumpCounter(q.no);
   dirty = false; store.set(KEY.draft, { q, dirty: false }); setStatus();
   if (!quiet) toast(gh.on() ? '已儲存到 GitHub' : '已儲存');
   return true;
 }
 function load(quote) {
-  q = JSON.parse(JSON.stringify(quote));
+  q = JSON.parse(JSON.stringify(quote)); q.track = tk(q);
   while (q.items.length < MIN_ROWS) q.items.push({ name: '', qty: '', price: '' });
   dirty = false; store.set(KEY.draft, { q, dirty: false });
   renderForm(); setStatus(); window.scrollTo(0, 0);
@@ -380,15 +401,21 @@ function setPrintTitle() {
 }
 // 沒設密碼時，任何方式列印（含 Ctrl+P）都會蓋章；有設密碼時，只有通過密碼確認的那一次才會蓋章
 window.addEventListener('beforeprint', () => { setPrintTitle(); if (!settings.stampPwd) document.body.classList.add('stamp-ok'); });
-window.addEventListener('afterprint', () => { document.title = '報價單系統'; document.body.classList.remove('stamp-ok'); });
+window.addEventListener('afterprint', () => {
+  document.title = '報價單系統'; document.body.classList.remove('stamp-ok');
+  if (printedNo) { toast(`已列印並儲存。下一張報價單編號：${nextNo(today())}`); printedNo = ''; }
+});
 
-function printNow(withStamp) {
+let printedNo = '';
+async function printNow(withStamp) {
+  q.printedAt = Date.now();                       // 記錄列印時間，總表會顯示
+  const saved = await save(true);                 // 列印 = 自動儲存，這個編號就算用掉了，下一張自動跳號
+  printedNo = saved ? q.no : '';
   document.body.classList.toggle('stamp-ok', withStamp);
   setTimeout(() => window.print(), 50);
 }
-async function doPrint() {
+function doPrint() {
   $$('#rows textarea').forEach(autosize); autosize($('#notes'));
-  await save(true);   // 先自動儲存（雲端失敗會顯示提示，但仍可列印）
   if (settings.showStamp && settings.stamp && settings.stampPwd) {
     $('#pwdInput').value = ''; $('#pwdErr').textContent = '';
     $('#dlgPwd').showModal(); $('#pwdInput').focus();
@@ -469,7 +496,7 @@ function bindHistory() {
     } else if (b.dataset.a === 'copy') {
       if (!confirmLeave()) return;
       const n = JSON.parse(JSON.stringify(x));
-      delete n._m; n.id = uid(); n.date = today(); n.no = nextNo(n.date); n.createdAt = n.updatedAt = Date.now();
+      delete n._m; delete n.printedAt; n.track = defTrack(); n.auto = true; n.id = uid(); n.date = today(); n.no = nextNo(n.date); n.createdAt = n.updatedAt = Date.now();
       load(n); dirty = true; setStatus(); store.set(KEY.draft, { q, dirty: true });
       $('#dlgHistory').close(); toast('已複製，請修改後儲存');
     } else if (b.dataset.a === 'del') {
@@ -682,6 +709,169 @@ function bindSettings() {
   });
 }
 
+/* ================= 總表 ================= */
+const L = { sort: { key: 'no', dir: -1 }, kw: '', month: '', agree: '', pay: '' };
+const paidOf = (c, t) => has(t.paid) ? parse(t.paid) : (t.pay === '已收全額' ? c.total : 0);
+const fmtMD = ts => { if (!ts) return ''; const d = new Date(ts); return `${d.getMonth() + 1}/${pad2(d.getDate())}`; };
+const opts = (list, cur) => list.map(v => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
+
+function ledgerData() {
+  const kw = L.kw.trim().toLowerCase();
+  const rows = store.get(KEY.quotes, []).map(x => { const c = calc(x), t = tk(x); return { x, c, t, paid: paidOf(c, t) }; })
+    .filter(r => (!L.month || String(r.x.date).slice(0, 7) === L.month) && (!L.agree || r.t.agree === L.agree) && (!L.pay || r.t.pay === L.pay)
+      && (!kw || [r.x.no, r.x.customer.name, r.x.customer.taxId, r.t.event, r.t.note, r.t.invoice].join(' ').toLowerCase().includes(kw)));
+  const val = r => L.sort.key === 'total' ? r.c.total : L.sort.key === 'name' ? r.x.customer.name : L.sort.key === 'date' ? r.x.date : r.x.no;
+  rows.sort((a, b) => {
+    const va = val(a), vb = val(b);
+    const cmp = typeof va === 'number' ? va - vb : String(va).localeCompare(String(vb), 'zh-Hant', { numeric: true });
+    return (cmp || String(a.x.no).localeCompare(String(b.x.no), 'en', { numeric: true })) * L.sort.dir;
+  });
+  return rows;
+}
+
+function balanceHtml(r) {
+  if (r.t.agree !== '客戶同意' || !r.c.any) return '';
+  const left = Math.max(0, r.c.total - r.paid);
+  return left > 0 ? `<span class="bal-due">${fmt(left)}</span>` : '<span class="bal-ok">✓ 已結清</span>';
+}
+function rowHtml(r) {
+  const { x, c, t } = r;
+  return `<tr data-id="${esc(x.id)}" class="ag-${AGREE.indexOf(t.agree)}">
+    <td class="c-no">${esc(x.no)}</td>
+    <td>${esc(formatDate(x.date))}</td>
+    <td>${esc(x.customer.name)}</td>
+    <td>${esc(x.customer.taxId)}</td>
+    <td class="num">${c.any ? fmt(c.total) : ''}</td>
+    <td><select data-f="agree" aria-label="客戶同意">${opts(AGREE, t.agree)}</select></td>
+    <td><input data-f="event" value="${esc(t.event)}" placeholder="例：12/24 14:00–18:00"></td>
+    <td><select data-f="pay" aria-label="付款確認">${opts(PAY, t.pay)}</select></td>
+    <td><input data-f="paid" class="num" inputmode="decimal" value="${esc(fmtField(t.paid))}"></td>
+    <td class="num bal">${balanceHtml(r)}</td>
+    <td><input data-f="invoice" value="${esc(t.invoice)}"></td>
+    <td><input data-f="note" value="${esc(t.note)}" placeholder="備註"></td>
+    <td>${x.printedAt ? '🖨 ' + fmtMD(x.printedAt) : '—'}</td>
+    <td><button type="button" data-a="open">開啟</button></td>
+  </tr>`;
+}
+
+function renderLedgerSummary() {
+  const rows = ledgerData();
+  const sum = (f, p = () => true) => rows.filter(p).reduce((s, r) => s + f(r), 0);
+  const agreed = r => r.t.agree === '客戶同意';
+  const cards = [
+    ['報價件數', rows.length + ' 件'],
+    ['報價總金額', 'NT$ ' + fmt(sum(r => r.c.total))],
+    ['客戶同意金額', 'NT$ ' + fmt(sum(r => r.c.total, agreed))],
+    ['已收款', 'NT$ ' + fmt(sum(r => Math.min(r.paid, r.c.total || r.paid), agreed))],
+    ['待收款（已同意）', 'NT$ ' + fmt(sum(r => Math.max(0, r.c.total - r.paid), agreed)), true]
+  ];
+  $('#lgSummary').innerHTML = cards.map(([k, v, w]) => `<div class="lg-card${w ? ' warn-card' : ''}"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+}
+
+function renderLedger() {
+  const all = store.get(KEY.quotes, []);
+  const months = [...new Set(all.map(x => String(x.date).slice(0, 7)))].sort().reverse();
+  $('#lgMonth').innerHTML = '<option value="">全部月份</option>' + months.map(m => `<option value="${m}">${m.replace('-', ' 年 ')} 月</option>`).join('');
+  if (!months.includes(L.month)) L.month = '';
+  $('#lgMonth').value = L.month;
+  $('#lgAgree').innerHTML = '<option value="">客戶同意：全部</option>' + AGREE.map(v => `<option>${v}</option>`).join(''); $('#lgAgree').value = L.agree;
+  $('#lgPay').innerHTML = '<option value="">付款確認：全部</option>' + PAY.map(v => `<option>${v}</option>`).join(''); $('#lgPay').value = L.pay;
+  const rows = ledgerData();
+  $('#lgBody').innerHTML = rows.map(rowHtml).join('');
+  $('#lgEmpty').hidden = rows.length > 0;
+  $$('#viewLedger th.sortable').forEach(th => { th.textContent = th.textContent.replace(/ [▲▼]$/, ''); if (th.dataset.sort === L.sort.key) th.textContent += L.sort.dir > 0 ? ' ▲' : ' ▼'; });
+  renderLedgerSummary();
+}
+
+// 總表欄位修改 → 立即存入本機，並（有連線時）延遲幾百毫秒同步到 GitHub
+const ledgerTimers = {};
+let cloudChain = Promise.resolve();
+function queueCloudQuote(id) {
+  if (!gh.on()) return;
+  clearTimeout(ledgerTimers[id]); setCloud('待同步');
+  ledgerTimers[id] = setTimeout(() => {
+    delete ledgerTimers[id];
+    cloudChain = cloudChain.then(async () => {
+      const x = store.get(KEY.quotes, []).find(v => v.id === id); if (!x) return;
+      try { setCloud('同步中…'); const c = clone(x); await gh.saveQuote(c); x._m = c._m; setCloud(Object.keys(ledgerTimers).length ? '待同步' : '已同步'); }
+      catch (e) { cloudError(e, '雲端儲存'); }
+    });
+  }, 800);
+}
+function patchTrack(id, patch) {
+  const quotes = store.get(KEY.quotes, []), x = quotes.find(v => v.id === id); if (!x) return null;
+  x.track = { ...tk(x), ...patch }; x.updatedAt = Date.now();
+  store.set(KEY.quotes, quotes);
+  if (q && q.id === id) { q.track = { ...x.track }; q.updatedAt = x.updatedAt; store.set(KEY.draft, { q, dirty }); }   // 編輯區若是同一張，保持一致
+  queueCloudQuote(id);
+  return x;
+}
+
+function bindLedger() {
+  $('#lgSearch').addEventListener('input', e => { L.kw = e.target.value; renderLedger(); });
+  $('#lgMonth').addEventListener('change', e => { L.month = e.target.value; renderLedger(); });
+  $('#lgAgree').addEventListener('change', e => { L.agree = e.target.value; renderLedger(); });
+  $('#lgPay').addEventListener('change', e => { L.pay = e.target.value; renderLedger(); });
+  $('#viewLedger thead').addEventListener('click', e => {
+    const th = e.target.closest('th.sortable'); if (!th) return;
+    const k = th.dataset.sort;
+    L.sort = { key: k, dir: L.sort.key === k ? -L.sort.dir : (k === 'name' ? 1 : -1) };
+    renderLedger();
+  });
+  $('#lgBody').addEventListener('click', e => {
+    const b = e.target.closest('button[data-a=open]'); if (!b) return;
+    const x = store.get(KEY.quotes, []).find(v => v.id === b.closest('tr').dataset.id); if (!x) return;
+    if (!confirmLeave()) return;
+    load(x); showView('quote');
+  });
+  $('#lgBody').addEventListener('change', e => {
+    const f = e.target.dataset.f; if (!f) return;
+    const tr = e.target.closest('tr'), id = tr.dataset.id;
+    const x0 = store.get(KEY.quotes, []).find(v => v.id === id); if (!x0) return;
+    const total = calc(x0).total;
+    let patch = { [f]: e.target.value };
+    if (f === 'paid') {
+      patch.paid = has(e.target.value) ? String(parse(e.target.value)) : '';
+      const p = parse(patch.paid);
+      patch.pay = p <= 0 ? PAY[0] : (total > 0 && p >= total ? PAY[2] : PAY[1]);       // 依已收金額自動判斷付款狀態
+    } else if (f === 'pay') {
+      if (e.target.value === '已收全額') patch.paid = String(total);
+      else if (e.target.value === '未收款') patch.paid = '';
+    }
+    const x = patchTrack(id, patch); if (!x) return;
+    // 只更新這一列的顯示，不重畫整張表（避免打字時失去游標）
+    const r = { x, c: calc(x), t: tk(x) }; r.paid = paidOf(r.c, r.t);
+    tr.className = 'ag-' + AGREE.indexOf(r.t.agree);
+    $('[data-f=pay]', tr).value = r.t.pay;
+    $('[data-f=paid]', tr).value = fmtField(r.t.paid);
+    $('.bal', tr).innerHTML = balanceHtml(r);
+    renderLedgerSummary();
+  });
+  $('#btnLgCsv').addEventListener('click', () => {
+    const rows = ledgerData(); if (!rows.length) { toast('沒有可匯出的資料'); return; }
+    const cell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const out = [['報價單編號', '報價日期', '客戶名稱', '統一編號', '報價總金額(含稅)', '客戶同意', '活動日期時間', '付款確認', '已收金額', '未收餘額', '發票號碼', '備註', '已列印日期']];
+    for (const r of rows) {
+      const left = r.t.agree === '客戶同意' ? Math.max(0, r.c.total - r.paid) : '';
+      out.push([r.x.no, r.x.date, r.x.customer.name, r.x.customer.taxId, r.c.any ? r.c.total : '', r.t.agree, r.t.event, r.t.pay, r.paid || '', left, r.t.invoice, r.t.note,
+        r.x.printedAt ? new Date(r.x.printedAt).toLocaleDateString('zh-TW') : '']);
+    }
+    download(`報價單總表_${stamp()}.csv`, '﻿' + out.map(r => r.map(cell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+  });
+  $('#btnLedger').addEventListener('click', () => showView(document.body.dataset.view === 'ledger' ? 'quote' : 'ledger'));
+}
+
+function showView(v) {
+  document.body.dataset.view = v;
+  $('#btnLedger').textContent = v === 'ledger' ? '← 回報價單' : '總表';
+  window.scrollTo(0, 0);
+  if (v === 'ledger') {
+    renderLedger();
+    // 開啟總表時順便向雲端取最新資料（若還有未同步的修改就先不取，避免蓋掉）
+    if (gh.on() && !Object.keys(ledgerTimers).length) cloudPull(true).then(ok => { if (ok && document.body.dataset.view === 'ledger' && !document.activeElement?.closest?.('#lgBody')) renderLedger(); });
+  }
+}
+
 /* ================= 版面縮放（手機/小螢幕） ================= */
 function fit() {
   const paper = $('#paper'), w = 793.7, avail = window.innerWidth - 16;
@@ -692,13 +882,14 @@ function fit() {
 function init() {
   const draft = store.get(KEY.draft, null);
   if (draft && draft.q && Array.isArray(draft.q.items)) {
-    q = draft.q; dirty = !!draft.dirty;
+    q = draft.q; dirty = !!draft.dirty; q.track = tk(q);
     while (q.items.length < MIN_ROWS) q.items.push({ name: '', qty: '', price: '' });
   } else { q = blankQuote(); dirty = false; }
 
-  bindForm(); bindHistory(); bindSettings(); bindPwd();
+  bindForm(); bindHistory(); bindSettings(); bindPwd(); bindLedger();
   renderForm(); setStatus(); fit();
   window.addEventListener('resize', fit);
+  document.body.dataset.view = 'quote';
   if (gh.on()) cloudPull(false);   // 開啟網頁時，向 GitHub 取得最新的客戶、設定、歷史紀錄
 
   $('#btnNew').addEventListener('click', () => {
