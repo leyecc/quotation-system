@@ -1,5 +1,7 @@
 # 報價單系統
 
+> 接手開發或開新對話，請先讀 [`DEV_NOTES.md`](DEV_NOTES.md)（架構、編號規則、資料位置、部署、已知限制、下一步）。
+
 取代 Word 範本的網頁版報價單。純前端（HTML / CSS / JavaScript），不需要伺服器，可直接用 **GitHub Pages** 免費上線。
 
 ## 功能

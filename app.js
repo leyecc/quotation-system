@@ -881,7 +881,8 @@ function fit() {
 /* ================= 啟動 ================= */
 function init() {
   const draft = store.get(KEY.draft, null);
-  if (draft && draft.q && Array.isArray(draft.q.items)) {
+  // 只有「還沒儲存的內容」才接續；上次已儲存完的，開啟時直接給一張新的空白報價單（帶入下一個編號）
+  if (draft && draft.dirty && draft.q && Array.isArray(draft.q.items)) {
     q = draft.q; dirty = !!draft.dirty; q.track = tk(q);
     // 舊版產生的草稿編號（例如 20261130-01）若還沒儲存過，改成新格式（261101）
     if (/^\d{8}-\d+$/.test(q.no) && !store.get(KEY.quotes, []).some(x => x.id === q.id)) { q.no = nextNo(q.date); q.auto = true; }
