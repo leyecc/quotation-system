@@ -3,6 +3,7 @@
 // 注意：這是擋住一般人的入口，不是伺服器端的保護；真正保護客戶資料的是私人資料儲存庫與權杖。
 (() => {
   'use strict';
+  const LOADED = !!window.ADMIN_AUTH;           // 設定檔沒載入成功時，視為「鎖住」，不要放行
   const C = window.ADMIN_AUTH || {};
   const KEY = 'lq.admin';
   const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -27,6 +28,7 @@
     async verify(pwd) { return configured() && (await derive(pwd, C.salt, C.iter)) === C.hash; },
     // 還沒設定密碼時不上鎖，避免設定前把自己鎖在外面
     isLoggedIn() {
+      if (!LOADED) return false;
       if (!configured()) return true;
       for (const st of [window.sessionStorage, window.localStorage]) {
         try { const v = JSON.parse(st.getItem(KEY) || 'null'); if (v && v.sig === sig() && v.until > Date.now()) return true; } catch (e) { /* ignore */ }

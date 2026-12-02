@@ -7,7 +7,7 @@
 <link rel="icon" href="assets/logo.png">
 <link rel="stylesheet" href="style.css">
 <!-- 管理員專區：沒登入會被導向密碼頁（尚未設定密碼時不上鎖） -->
-<script src="admin-config.js"></script>
+<script>document.write('<script src="admin-config.js?t=' + Date.now() + '"><\/script>');</script>
 <script src="admin-auth.js"></script>
 <script>if (!AdminAuth.requireLogin()) window.__ADMIN_BLOCK = true;</script>
 </head>
