@@ -1,5 +1,6 @@
 (() => {
 'use strict';
+if (window.__ADMIN_BLOCK) return;   // 沒通過管理員登入就不執行（頁面會被導向密碼頁）
 
 /* ================= 基本工具 ================= */
 const KEY = { quotes: 'lq.quotes', customers: 'lq.customers', settings: 'lq.settings', draft: 'lq.draft' };

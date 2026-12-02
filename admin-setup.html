@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>設定管理員密碼</title>
+<link rel="icon" href="assets/logo.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+  <section class="card wide">
+    <h1>設定管理員密碼</h1>
+    <p class="sub">密碼只在您的瀏覽器裡運算，不會傳給任何人，也不會出現在網路上。這個頁面只會產生「加密後的設定內容」。</p>
+
+    <div class="banner" id="warnChange" hidden>目前已經設定過密碼。若要更換，請完成下面步驟，新的設定會取代舊的，舊的登入狀態也會自動失效。</div>
+
+    <label for="p1">新密碼（建議 10 個字元以上，英數混合）</label>
+    <input type="password" id="p1" autocomplete="new-password">
+    <label for="p2">再輸入一次</label>
+    <input type="password" id="p2" autocomplete="new-password">
+    <button class="btn primary" type="button" id="make" style="margin-top:14px">產生設定內容</button>
+    <div class="msg" id="msg" role="alert"></div>
+
+    <div id="result" hidden>
+      <h2 style="font-size:16px;margin:18px 0 6px">接下來請這樣做</h2>
+      <ol class="steps">
+        <li>按下方「複製」，複製整段內容。</li>
+        <li>到 GitHub 的 <code>quotation-system</code> 儲存庫，點進 <code>admin-config.js</code>，按右上角鉛筆圖示（Edit this file）。</li>
+        <li>把檔案內容<strong>全部刪掉</strong>，貼上剛才複製的內容，按 <strong>Commit changes</strong>。</li>
+        <li>等 1～2 分鐘網站更新後，按 Ctrl+F5，管理員專區就會要求密碼。</li>
+      </ol>
+      <pre class="out" id="out"></pre>
+      <button class="btn" type="button" id="copy">複製</button>
+      <p class="sub" style="margin-top:14px">這段內容裡只有加密後的雜湊值，不含您的密碼。但請記得：密碼越長越安全，並且不要和其他帳號共用。</p>
+    </div>
+    <p class="sub" style="margin:16px 0 0"><a href="admin.html" style="color:inherit">← 回管理員專區</a></p>
+  </section>
+</main>
+<footer></footer>
+
+<script src="admin-config.js"></script>
+<script src="admin-auth.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  $('warnChange').hidden = !AdminAuth.configured();
+  $('make').addEventListener('click', function () {
+    var a = $('p1').value, b = $('p2').value, msg = $('msg');
+    msg.textContent = '';
+    if (a.length < 8) { msg.textContent = '密碼至少 8 個字元（建議 10 個以上）'; return; }
+    if (a !== b) { msg.textContent = '兩次輸入的密碼不一樣'; return; }
+    $('make').disabled = true; msg.style.color = '#6b7280'; msg.textContent = '計算中…';
+    AdminAuth.make(a).then(function (c) {
+      var text = "// 管理員密碼設定（只有加密後的雜湊值，沒有明碼）。\n// 產生時間：" + new Date().toLocaleString('zh-TW') + "\n" +
+        "window.ADMIN_AUTH = { salt: '" + c.salt + "', iter: " + c.iter + ", hash: '" + c.hash + "' };\n";
+      $('out').textContent = text; $('result').hidden = false;
+      msg.textContent = ''; $('p1').value = ''; $('p2').value = '';
+    }).catch(function (err) { msg.style.color = '#b91c1c'; msg.textContent = err.message; })
+      .then(function () { $('make').disabled = false; });
+  });
+  $('copy').addEventListener('click', function () {
+    var t = $('out').textContent, done = function () { $('copy').textContent = '已複製 ✓'; setTimeout(function () { $('copy').textContent = '複製'; }, 1800); };
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () { window.getSelection().selectAllChildren($('out')); });
+    else window.getSelection().selectAllChildren($('out'));
+  });
+})();
+</script>
+</body>
+</html>

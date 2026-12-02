@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>管理員專區</title>
+<link rel="icon" href="assets/logo.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+  <!-- 登入 -->
+  <section class="card" id="login" hidden>
+    <h1>管理員專區</h1>
+    <p class="sub">請輸入管理員密碼</p>
+    <form id="loginForm" autocomplete="off">
+      <label for="pwd">密碼</label>
+      <input type="password" id="pwd" autocomplete="current-password" autofocus>
+      <label class="chk"><input type="checkbox" id="remember"> 在這台電腦保持登入 7 天</label>
+      <button class="btn primary block" type="submit" id="loginBtn">登入</button>
+      <div class="msg" id="loginMsg" role="alert"></div>
+    </form>
+    <p class="sub" style="margin:10px 0 0"><a href="index.html" style="color:inherit">← 回首頁</a></p>
+  </section>
+
+  <!-- 管理中心 -->
+  <section class="card wide" id="hub" hidden>
+    <div class="banner" id="openBanner" hidden>
+      目前<strong>尚未設定管理員密碼</strong>，任何人都能進入這裡。請先到
+      <a href="admin-setup.html">密碼設定頁</a> 設定。
+    </div>
+    <div class="row">
+      <div>
+        <h1>管理中心</h1>
+        <p class="sub" style="margin:0">選擇要使用的功能</p>
+      </div>
+      <div>
+        <a class="btn" href="index.html">首頁</a>
+        <button class="btn" type="button" id="logout">登出</button>
+      </div>
+    </div>
+    <div class="hub" id="modules"></div>
+  </section>
+</main>
+<footer></footer>
+
+<script src="admin-config.js"></script>
+<script src="admin-auth.js"></script>
+<script>
+(function () {
+  // 之後要新增功能（例如財務流水帳），在這裡加一筆；ready: true 才會變成可點的卡片
+  var MODULES = [
+    { name: '報價單系統', desc: '建立、列印報價單，總表追蹤同意與收款', href: 'quote.html', ready: true },
+    { name: '財務流水帳', desc: '收支記錄與月結統計', href: '', ready: false }
+  ];
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+
+  // 登入後要回到哪一頁（只接受已列出的頁面，避免被導去別的網站）
+  function nextPage() {
+    var n = new URLSearchParams(location.search).get('next');
+    return MODULES.some(function (m) { return m.ready && m.href === n; }) ? n : '';
+  }
+
+  function showHub() {
+    $('login').hidden = true; $('hub').hidden = false;
+    $('openBanner').hidden = AdminAuth.configured();
+    $('modules').innerHTML = MODULES.map(function (m) {
+      return m.ready
+        ? '<a class="tile" href="' + esc(m.href) + '"><h2>' + esc(m.name) + '</h2><p>' + esc(m.desc) + '</p></a>'
+        : '<div class="tile soon"><h2>' + esc(m.name) + '<span class="tag">即將推出</span></h2><p>' + esc(m.desc) + '</p></div>';
+    }).join('');
+  }
+  function showLogin() { $('hub').hidden = true; $('login').hidden = false; setTimeout(function () { $('pwd').focus(); }, 30); }
+
+  if (AdminAuth.isLoggedIn()) {
+    var n = nextPage();
+    if (n && AdminAuth.configured()) { location.replace(n); } else { showHub(); }
+  } else { showLogin(); }
+
+  // 簡單的防連續猜測：連錯 5 次，鎖 30 秒（只是前端的延遲，擋一般人用）
+  var FAIL = 'lq.admin.fail';
+  function lockLeft() { try { var f = JSON.parse(sessionStorage.getItem(FAIL) || '{}'); return Math.max(0, Math.ceil(((f.until || 0) - Date.now()) / 1000)); } catch (e) { return 0; } }
+  function addFail() {
+    try {
+      var f = JSON.parse(sessionStorage.getItem(FAIL) || '{}'); f.n = (f.n || 0) + 1;
+      if (f.n >= 5) { f.n = 0; f.until = Date.now() + 30000; }
+      sessionStorage.setItem(FAIL, JSON.stringify(f));
+    } catch (e) { /* ignore */ }
+  }
+
+  $('loginForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var msg = $('loginMsg'), left = lockLeft();
+    if (left) { msg.textContent = '嘗試次數過多，請 ' + left + ' 秒後再試'; return; }
+    var pwd = $('pwd').value; if (!pwd) { msg.textContent = '請輸入密碼'; return; }
+    $('loginBtn').disabled = true; msg.textContent = '';
+    AdminAuth.verify(pwd).then(function (ok) {
+      if (ok) {
+        AdminAuth.login($('remember').checked);
+        var n = nextPage(); if (n) location.replace(n); else { $('pwd').value = ''; showHub(); }
+      } else { addFail(); msg.textContent = '密碼不正確'; $('pwd').select(); }
+    }).catch(function (err) { msg.textContent = err.message; })
+      .then(function () { $('loginBtn').disabled = false; });
+  });
+
+  $('logout').addEventListener('click', function () { AdminAuth.logout(); location.href = 'index.html'; });
+})();
+</script>
+</body>
+</html>

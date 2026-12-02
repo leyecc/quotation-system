@@ -20,6 +20,8 @@ body { background: var(--bg); color: var(--ink); font-family: var(--body-font); 
   font-size: 14px;
 }
 .toolbar .brand { font-weight: 700; font-size: 16px; margin-right: 6px; }
+.toolbar a.tb-link { color: #cbd5e1; font-size: 13px; text-decoration: none; }
+.toolbar a.tb-link:hover { color: #fff; text-decoration: underline; }
 .toolbar .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .toolbar .status { margin-left: auto; color: #cbd5e1; font-size: 13px; }
 button {

@@ -3,243 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>報價單系統</title>
+<title>樂DAY</title>
 <link rel="icon" href="assets/logo.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="site.css">
 </head>
 <body>
-
-<!-- ===== 上方工具列（列印時隱藏） ===== -->
-<header class="toolbar no-print">
-  <div class="brand">報價單系統</div>
-  <div class="actions">
-    <button id="btnNew" type="button">＋ 新增</button>
-    <button id="btnSave" type="button" class="primary">儲存</button>
-    <button id="btnPrint" type="button">列印 / 存成 PDF</button>
-    <button id="btnLedger" type="button">總表</button>
-    <button id="btnHistory" type="button">歷史紀錄</button>
-    <button id="btnSettings" type="button">設定</button>
+<main>
+  <div class="home">
+    <img src="assets/logo.png" alt="樂DAY">
+    <h1 id="company">樂DAY</h1>
+    <div id="contact"></div>
   </div>
-  <div class="status"><span id="cloudState" class="cloud" hidden></span> <span id="status" aria-live="polite"></span></div>
-</header>
-
-<!-- ===== 報價單（A4，與 Word 範本相同版面） ===== -->
-<main class="stage">
-<div class="paper" id="paper">
-<table class="sheet">
-  <thead><tr><td><div class="spacer"></div></td></tr></thead>
-  <tbody><tr><td class="page">
-
-    <div class="q-head">
-      <img class="logo" src="assets/logo.png" alt="樂DAY">
-      <div class="q-no">報價單編號：<input id="quoteNo" autocomplete="off" aria-label="報價單編號"></div>
-    </div>
-
-    <h1 class="q-title">報價單</h1>
-
-    <div class="cust">
-      <label class="line"><span class="lb">客戶名稱：</span><input id="custName" list="custList" autocomplete="off"></label>
-      <label class="line"><span class="lb">統一編號：</span><input id="custTaxId" inputmode="numeric" maxlength="8" autocomplete="off"><span id="taxIdWarn" class="warn no-print"></span></label>
-      <label class="line"><span class="lb">地　　址：</span><input id="custAddress" autocomplete="off"></label>
-      <label class="line"><span class="lb">電　　話：</span><input id="custPhone" autocomplete="off"></label>
-      <datalist id="custList"></datalist>
-    </div>
-
-    <table class="items">
-      <colgroup><col class="w-seq"><col class="w-name"><col class="w-qty"><col class="w-price"><col class="w-amt"></colgroup>
-      <thead>
-        <tr><th>序號</th><th>項目</th><th>數量</th><th>單價</th><th>金額</th></tr>
-      </thead>
-      <tbody id="rows"></tbody>
-      <tfoot>
-        <tr><td class="seq"></td><td class="lbl">小計</td><td></td><td></td><td class="amt" id="subtotal"></td></tr>
-        <tr><td class="seq"></td><td class="lbl">營業稅</td><td></td>
-            <td class="rate"><input id="taxRate" inputmode="decimal" aria-label="營業稅率"><span>%</span></td>
-            <td class="amt" id="tax"></td></tr>
-        <tr class="grand"><td class="seq"></td><td class="lbl">合計</td><td></td><td></td><td class="amt" id="total"></td></tr>
-      </tfoot>
-    </table>
-    <div class="add-row no-print"><button id="btnAddRow" type="button">＋ 新增一列</button></div>
-
-    <div class="notes">
-      <div class="lb">備註：</div>
-      <textarea id="notes" rows="3"></textarea>
-    </div>
-
-    <div class="foot">
-      <div class="seller" id="seller"></div>
-      <div class="stamp-slot">
-        <img class="stamp" id="stampImg" alt="公司章" hidden>
-        <div class="stamp-hint no-print" id="stampHint"></div>
-      </div>
-    </div>
-
-  </td></tr></tbody>
-  <tfoot><tr><td><div class="spacer"></div></td></tr></tfoot>
-</table>
-</div>
 </main>
 
-<!-- ===== 總表 ===== -->
-<section id="viewLedger" class="ledger no-print">
-  <div class="lg-head">
-    <h2>報價單總表</h2>
-    <div class="lg-filters">
-      <input id="lgSearch" type="search" placeholder="搜尋編號、客戶、統編、備註…">
-      <select id="lgMonth" aria-label="月份"></select>
-      <select id="lgAgree" aria-label="客戶同意"></select>
-      <select id="lgPay" aria-label="付款確認"></select>
-      <button type="button" id="btnLgCsv">匯出 CSV（Excel）</button>
-    </div>
-  </div>
-  <div id="lgSummary" class="lg-summary"></div>
-  <div class="lg-wrap">
-    <table class="lg-table">
-      <thead>
-        <tr>
-          <th data-sort="no" class="sortable">報價單編號</th>
-          <th data-sort="date" class="sortable">報價日期</th>
-          <th data-sort="name" class="sortable">客戶名稱</th>
-          <th>統一編號</th>
-          <th data-sort="total" class="sortable">報價總金額</th>
-          <th>客戶同意</th>
-          <th>活動日期時間</th>
-          <th>付款確認</th>
-          <th>已收金額</th>
-          <th>未收餘額</th>
-          <th>發票號碼</th>
-          <th>備註</th>
-          <th>已列印</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody id="lgBody"></tbody>
-    </table>
-    <div id="lgEmpty" class="empty" hidden>還沒有報價單。填好報價單並按「列印」或「儲存」後，就會出現在這裡。</div>
-  </div>
-  <p class="hint">報價總金額為含稅合計。修改任何欄位會自動儲存；列印過的報價單會記錄列印日期。</p>
-</section>
-
-<!-- ===== 歷史紀錄 ===== -->
-<dialog id="dlgHistory" class="no-print">
-  <form method="dialog" class="dlg-head"><h2>歷史紀錄</h2><button class="x" aria-label="關閉">✕</button></form>
-  <div class="dlg-body">
-    <input id="histSearch" type="search" placeholder="搜尋客戶名稱、編號、項目…">
-    <div id="histList" class="hist-list"></div>
-  </div>
-</dialog>
-
-<!-- ===== 設定 ===== -->
-<dialog id="dlgSettings" class="no-print">
-  <form method="dialog" class="dlg-head"><h2>設定</h2><button class="x" aria-label="關閉">✕</button></form>
-  <div class="dlg-body">
-
-    <h3>雲端儲存（GitHub）</h3>
-    <p class="hint">把報價單、客戶資料、公司章存到您自己的 GitHub「私人儲存庫」。換電腦時只要在新電腦貼上權杖，就能接續使用。</p>
-    <p id="ghState" class="gh-state"></p>
-    <div class="grid">
-      <label class="wide">資料儲存庫（帳號/名稱，例：myname/quotation-data）<input id="ghRepo" autocomplete="off" spellcheck="false"></label>
-      <label class="wide">存取權杖 Token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
-    </div>
-    <div class="btn-row">
-      <button type="button" id="btnGhConnect" class="primary">連線並同步</button>
-      <button type="button" id="btnGhPull">立即同步</button>
-      <button type="button" id="btnGhOff" class="link danger">中斷連線</button>
-    </div>
-    <details class="howto">
-      <summary>如何建立資料儲存庫與權杖？（只需做一次）</summary>
-      <ol>
-        <li>在 GitHub 右上角 <b>＋ → New repository</b>。名稱填 <code>quotation-data</code>，<b>一定要選 Private（私人）</b>，勾選 <b>Add a README file</b>，按 Create。</li>
-        <li>打開 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a>（Fine-grained token）。</li>
-        <li>Token name 隨意填；Expiration 選最長或不限；<b>Repository access</b> 選 <b>Only select repositories</b>，只選 <code>quotation-data</code>。</li>
-        <li><b>Permissions → Repository permissions → Contents</b> 選 <b>Read and write</b>，其他都不要開。</li>
-        <li>按 Generate token，複製以 <code>github_pat_</code> 開頭的權杖（只會顯示一次），貼到上面的欄位，按「連線並同步」。</li>
-      </ol>
-      <p class="hint">權杖只存在這台電腦的瀏覽器，不會寫進任何儲存庫。請勿在公用電腦使用；若遺失或外洩，到 GitHub 的 Developer settings 刪除該權杖即可。</p>
-    </details>
-
-    <h3>報價單位（顯示在報價單下方）</h3>
-    <div class="grid">
-      <label>公司名稱<input data-s="seller.name"></label>
-      <label>統一編號<input data-s="seller.taxId"></label>
-      <label class="wide">地址<input data-s="seller.address"></label>
-      <label>聯絡人<input data-s="seller.contact"></label>
-      <label>聯絡電話<input data-s="seller.phone"></label>
-      <label class="wide">聯絡信箱<input data-s="seller.email"></label>
-    </div>
-
-    <h3>報價單預設</h3>
-    <div class="grid">
-      <label>預設營業稅率 (%)<input data-s="taxRate" inputmode="decimal"></label>
-      <label>日期顯示
-        <select data-s="dateStyle">
-          <option value="ad">西元（2026/11/30）</option>
-          <option value="roc">民國（115年11月30日）</option>
-        </select>
-      </label>
-      <label class="wide">預設備註（每張新報價單自動帶入）<textarea data-s="defaultNotes" rows="3"></textarea></label>
-    </div>
-
-    <h3>公司章</h3>
-    <p class="hint">公司章不會放進公開的網站儲存庫。沒連線雲端時只存在這台電腦；連線後會存到您的私人資料儲存庫。請上傳去背或白底的圖檔。</p>
-    <div class="stamp-row">
-      <img id="stampPreview" alt="" hidden>
-      <div>
-        <input id="stampFile" type="file" accept="image/*">
-        <label class="chk"><input type="checkbox" id="showStamp"> 列印 / 存成 PDF 時自動加蓋公司章</label>
-        <button type="button" id="btnStampClear" class="link">移除公司章</button>
-      </div>
-    </div>
-
-    <div class="pwd-box">
-      <div class="pwd-state" id="pwdState"></div>
-      <div class="grid">
-        <label id="pwdCurWrap">目前密碼<input type="password" id="pwdCur" autocomplete="off"></label>
-        <label>新密碼（至少 4 碼）<input type="password" id="pwdNew" autocomplete="new-password"></label>
-      </div>
-      <div class="btn-row">
-        <button type="button" id="btnPwdSet">設定 / 變更蓋章密碼</button>
-        <button type="button" id="btnPwdClear" class="link danger">移除密碼</button>
-      </div>
-      <p class="hint">設定後，按「列印」時要輸入密碼才會加蓋公司章，避免別人在這台電腦隨意蓋章。請用專用的簡單密碼，不要用其他帳號的密碼。</p>
-    </div>
-
-    <h3>客戶資料</h3>
-    <p class="hint">儲存報價單時會自動記住客戶，下次輸入名稱即可帶出統編、地址、電話。</p>
-    <div id="custManage" class="cust-manage"></div>
-
-    <h3>備份與匯出</h3>
-    <p class="hint">已連線 GitHub 時，資料已在雲端，這裡的備份是額外的保險；沒連線時，換電腦或清除瀏覽器資料前請先匯出備份。</p>
-    <div class="btn-row">
-      <button type="button" id="btnExport">匯出備份 (JSON)</button>
-      <button type="button" id="btnImport">匯入備份</button>
-      <button type="button" id="btnCsv">匯出明細 (CSV / Excel)</button>
-      <input id="importFile" type="file" accept="application/json,.json" hidden>
-    </div>
-
-    <div class="btn-row end">
-      <button type="button" id="btnSettingsReset" class="link danger">還原設定為預設值</button>
-    </div>
-  </div>
-</dialog>
-
-<!-- ===== 蓋章密碼確認 ===== -->
-<dialog id="dlgPwd" class="no-print dlg-sm">
-  <form method="dialog" class="dlg-head"><h2>確認蓋章</h2><button class="x" aria-label="關閉">✕</button></form>
-  <div class="dlg-body">
-    <p>這張報價單會自動加蓋公司章，請輸入蓋章密碼。</p>
-    <input type="password" id="pwdInput" autocomplete="off" aria-label="蓋章密碼">
-    <div id="pwdErr" class="warn pwd-err"></div>
-    <div class="btn-row">
-      <button type="button" id="btnPwdOk" class="primary">確認並列印</button>
-      <button type="button" id="btnPwdNoStamp">不蓋章列印</button>
-    </div>
-  </div>
-</dialog>
-
-<div id="toast" class="toast no-print" role="status"></div>
+<footer>
+  <span id="copy"></span>
+  <a class="admin-link" href="admin.html">管理員專區</a>
+</footer>
 
 <script src="config.js"></script>
-<script src="app.js"></script>
+<script>
+  // 公司資料取自 config.js（這個首頁只是簡單的占位頁，之後可以換成正式的網站內容）
+  (function () {
+    var s = (window.QUOTE_DEFAULTS || {}).seller || {};
+    var esc = function (t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+    if (s.name) document.getElementById('company').textContent = s.name;
+    var lines = [s.address, s.phone, s.email].filter(Boolean);
+    document.getElementById('contact').innerHTML = lines.map(function (l) { return '<p>' + esc(l) + '</p>'; }).join('');
+    document.getElementById('copy').textContent = '© ' + new Date().getFullYear() + ' ' + (s.name || '樂DAY');
+  })();
+</script>
 </body>
 </html>
