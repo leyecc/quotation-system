@@ -1,4 +1,3 @@
 // 管理員密碼設定（只有加密後的雜湊值，沒有明碼）。
-// 還沒設定時 salt / hash 是空的，管理員專區「不上鎖」。
-// 設定方式：開啟 admin-setup.html 輸入密碼，把產生的內容整個貼來取代這個檔案。
-window.ADMIN_AUTH = { salt: '', iter: 200000, hash: '' };
+// 產生時間：2026/12/2 下午12:07:16
+window.ADMIN_AUTH = { salt: '637c3fefae67e0982f7b7ec4c6d8c472', iter: 200000, hash: 'af3fe9db0dacfcce21603f320cc3bac838c0640c62b629e35a086d0c7542ba8a' };
