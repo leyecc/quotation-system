@@ -17,7 +17,7 @@
 - `quote.html`：報價單系統（原 `index.html` 改名）。`<head>` 內載入 `admin-config.js`、`admin-auth.js` 並呼叫 `AdminAuth.requireLogin()`；沒登入會導向 `admin.html?next=quote.html`，並設 `window.__ADMIN_BLOCK`，`app.js` 開頭據此直接 return。**之後新增的管理頁都要照這樣加。**
 - `admin-auth.js`：PBKDF2-SHA256（20 萬次、加鹽，SubtleCrypto）驗證；登入紀錄綁定雜湊簽章（換密碼自動失效），sessionStorage 12 小時或 localStorage 7 天（`lq.admin`）；`next` 只接受 `MODULES` 內的頁面。
 - `admin-config.js`：`window.ADMIN_AUTH = {salt, iter, hash}`；`salt/hash` 為空＝未設定＝不上鎖。使用者用 `admin-setup.html` 自行產生內容並貼到 GitHub，**密碼不經過 Claude**。
-- 限制：這是前端門禁，不是伺服器端保護；真正保護資料的是私人資料儲存庫 + 權杖。要更強可用 Cloudflare Access（待使用者決定，費用條件以官方為準）。
+- 限制：這是前端門禁，不是伺服器端保護；真正保護資料的是私人資料儲存庫 + 權杖。要更強可用 Cloudflare Access。
 - 根網址 `/` 現在是首頁，不再是報價單；舊書籤要改到 `quote.html`（或從管理中心進入）。
 - 財務流水帳構想：沿用私人資料儲存庫模式（例如 `ledger/YYYY-MM.json`），共用 `app.js` 內 `gh` 模組的邏輯（可先抽成共用檔）。
 
@@ -31,7 +31,9 @@
 - 瀏覽器 localStorage（`lq.*`）是快取；連線雲端後以雲端為準。未連線時資料只在該瀏覽器，需手動「匯出備份」。
 
 ## 發布流程
-使用者表示以 **Cloudflare** 發布，綁定本儲存庫；推測為 Cloudflare Pages，`main` 分支更新後自動部署（專案名稱、正式網址、是否有預覽分支：待確認）。早期也用過 GitHub Pages。更新方式：改檔案 → 提交到 `main` → 等 1～2 分鐘 → 瀏覽器 Ctrl+F5。
+- 本儲存庫（報價單）發布在 **GitHub Pages**：`https://leyecc.github.io/quotation-system/`（`main` 分支，推送後約 1～2 分鐘自動更新；瀏覽器 Ctrl+F5）。
+- 樂DAY **官方網站 `le-day.com`** 是另一個私人儲存庫 `leyecc/le-day`（Cloudflare Workers 靜態資源部署，內容由 `content/*.json` + `build.mjs` 建置）。官方網站頁尾有小字連結「管理員專區」，指向本站的 `admin.html`（2026-12-02 新增，在 `build.mjs` 的 `footer()` 與 `assets/css/style.css`）。兩個站互相獨立，改一邊不會影響另一邊。
+- 注意：官方網站已有 `/admin/`（Sveltia CMS 後台），本站不要搬進 `le-day.com`，避免路徑衝突。
 
 ## 已知限制
 - 兩台電腦同時編輯同一張報價單，後儲存者覆蓋先儲存者；沒網路時無法存到雲端。
