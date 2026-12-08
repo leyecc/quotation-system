@@ -14,18 +14,24 @@
 </head>
 <body>
 
-<!-- ===== 上方工具列 ===== -->
+<!-- ===== 上方工具列：只留最常用的兩個動作，其餘收進「更多功能」 ===== -->
 <header class="toolbar no-print">
   <div class="brand">工作計畫</div>
   <a class="tb-link" href="admin.html" title="回到管理中心">← 管理中心</a>
   <div class="actions">
-    <button id="btnAdd" type="button" class="primary">＋ 新增</button>
-    <button id="btnBatch" type="button">批次新增</button>
-    <button id="btnTpl" type="button">模板</button>
-    <button id="btnQuotes" type="button">從報價單匯入</button>
-    <button id="btnIO" type="button">匯入 / 匯出</button>
-    <button id="btnSettings" type="button">設定</button>
-    <button id="btnPrint" type="button">列印</button>
+    <button id="btnAdd" type="button" class="primary">＋ 新增工作</button>
+    <button id="btnTpl" type="button">用模板建立整個活動</button>
+    <details class="more" id="moreMenu">
+      <summary>更多功能 ▾</summary>
+      <div class="menu">
+        <button id="btnBatch" type="button">批次新增（貼上多行）</button>
+        <button id="btnQuotes" type="button">從報價單匯入活動</button>
+        <button id="btnIO" type="button">匯入 / 匯出 / 備份</button>
+        <button id="btnPrint" type="button">列印目前畫面</button>
+        <button id="btnSettings" type="button">設定（分類、休息日）</button>
+        <button id="btnGuide" type="button">使用說明</button>
+      </div>
+    </details>
   </div>
   <div class="status"><span id="cloudState" class="cloud" hidden></span> <span id="status" aria-live="polite"></span></div>
 </header>
@@ -37,47 +43,58 @@
     連線一次，工作計畫就會共用同一組權杖，自動存進私人儲存庫。
   </div>
 
-  <!-- 快速新增：打一行字就能建立（日期、時間、分類自動判斷） -->
+  <!-- 快速新增：打一行字就能建立 -->
   <section class="quick no-print">
     <div class="qa-row">
-      <input id="qa" type="text" autocomplete="off" spellcheck="false"
-        placeholder="打一行就新增，例：12/9 14:00 會議 與協會討論　／　12/20-12/22 活動 薑餅屋　／　每週三 19:00 上課 茶道　／　明天 請款">
+      <input id="qa" type="text" autocomplete="off" spellcheck="false" aria-label="快速新增"
+        placeholder="打一行字新增工作，例：明天 14:00 會議 與客戶討論　（按 Enter）">
       <button id="qaGo" type="button" class="primary">加入</button>
     </div>
     <div id="qaPreview" class="qa-preview" aria-live="polite"></div>
   </section>
 
-  <div id="summary" class="summary no-print"></div>
+  <!-- 三個分頁：先看「今天」，要看全部排程到「時程」 -->
+  <nav class="tabs no-print" role="tablist" aria-label="檢視">
+    <button type="button" data-view="home"><b>🏠 今天</b><small>現在要做什麼</small></button>
+    <button type="button" data-view="gantt"><b>📊 時程</b><small>全部活動的時間軸</small></button>
+    <button type="button" data-view="month"><b>📅 月曆</b><small>整個月一覽</small></button>
+  </nav>
 
-  <!-- 檢視切換與篩選 -->
-  <section class="bar-tools no-print">
-    <div class="tabs" role="tablist">
-      <button type="button" data-view="gantt">甘特表</button>
-      <button type="button" data-view="month">月曆</button>
-      <button type="button" data-view="list">待辦清單</button>
+  <!-- 時程／月曆的控制列 -->
+  <section id="tools" class="tools no-print" hidden>
+    <div class="tl-row only-gantt">
+      <div class="seg" id="zoomSeg" role="group" aria-label="縮放"><span class="seg-l">縮放</span>
+        <button type="button" data-zoom="day">日</button><button type="button" data-zoom="week">週</button><button type="button" data-zoom="month">月</button></div>
+      <div class="seg" id="rangeSeg" role="group" aria-label="範圍"><span class="seg-l">範圍</span>
+        <button type="button" data-range="auto">近期</button><button type="button" data-range="all">全部</button><button type="button" data-range="month">本月</button><button type="button" data-range="q">3 個月</button></div>
+      <label class="grp">分組
+        <select id="groupSel"><option value="project">依活動／專案</option><option value="cat">依分類</option><option value="none">不分組</option></select></label>
+      <span class="fold"><button type="button" class="link" id="foldAll">全部收合</button><button type="button" class="link" id="unfoldAll">全部展開</button></span>
     </div>
-    <div class="nav" id="nav">
-      <button type="button" id="navPrev" aria-label="上一段">‹</button>
-      <button type="button" id="navToday">今天</button>
-      <button type="button" id="navNext" aria-label="下一段">›</button>
-      <span id="navLabel" class="nav-label"></span>
-      <select id="spanSel" aria-label="顯示天數">
-        <option value="14">2 週</option><option value="21">3 週</option>
-        <option value="28">4 週</option><option value="35">5 週</option><option value="42">6 週</option>
-      </select>
-    </div>
-    <div class="filters">
-      <input id="fKw" type="search" placeholder="搜尋項目、備註、負責人…">
-      <select id="fStatus" aria-label="狀態"></select>
-      <select id="fOwner" aria-label="負責人"></select>
-      <label class="chk"><input type="checkbox" id="fHide"> 隱藏已完成</label>
-      <label class="chk" id="grpWrap"><input type="checkbox" id="fGroup"> 依分類分組</label>
+    <div class="tl-row">
+      <div class="nav" id="nav">
+        <button type="button" id="navPrev" aria-label="往前">‹</button>
+        <button type="button" id="navToday">回到今天</button>
+        <button type="button" id="navNext" aria-label="往後">›</button>
+        <span id="navLabel" class="nav-label"></span>
+      </div>
+      <input id="fKw" type="search" placeholder="搜尋項目、活動、負責人…">
+      <details class="flt"><summary>更多篩選</summary>
+        <div class="flt-box"><select id="fStatus" aria-label="狀態"></select><select id="fOwner" aria-label="負責人"></select></div></details>
+      <label class="chk only-gantt"><input type="checkbox" id="fPast"> 顯示已結束的舊項目</label>
     </div>
     <div id="catChips" class="chips"></div>
   </section>
 
   <section id="view" class="view"></section>
-  <p class="hint no-print" id="hintLine"></p>
+  <div id="legend" class="legend no-print" hidden>
+    <span><i class="lg-star">★</i> 重要</span>
+    <span><i class="lg-bar striped"></i> 進行中</span>
+    <span><i class="lg-bar faded"></i> 已完成</span>
+    <span><i class="lg-bar late"></i> 逾期未完成</span>
+    <span><i class="lg-dia">◆</i> 活動日</span>
+    <span class="lg-tip" id="legendTip"></span>
+  </div>
 </main>
 
 <div id="toast" class="toast no-print" role="status"></div>
@@ -87,17 +104,19 @@
   <form method="dialog" class="dlg-head"><h2 id="eHead">編輯工作</h2><button class="x" aria-label="關閉">✕</button></form>
   <div class="dlg-body">
     <div class="grid">
+      <label class="wide">項目<input id="eTitle" autocomplete="off"></label>
       <label>分類<select id="eCat"></select></label>
       <label>狀態<select id="eStatus"></select></label>
-      <label class="wide">項目<input id="eTitle" autocomplete="off"></label>
       <label>開始日期<input id="eStart" type="date"></label>
-      <label>結束日期（單日留空或同開始日）<input id="eEnd" type="date"></label>
+      <label>結束日期（單日可留空）<input id="eEnd" type="date"></label>
       <label>時間（例 14:00-16:00）<input id="eTime" autocomplete="off" placeholder="可留空"></label>
       <label>負責人<input id="eOwner" list="ownerList" autocomplete="off"></label>
+      <label class="wide">所屬活動／專案（同名的會歸在一起，例：○○公司聖誕活動）<input id="eProject" list="projectList" autocomplete="off" placeholder="可留空"></label>
       <label class="wide">對應報價單編號（選填）<input id="eQuote" list="quoteList" autocomplete="off" placeholder="例：261201"></label>
+      <label class="wide chk"><input type="checkbox" id="ePri"> ★ 標為重要（橫條會變粗、清單會置頂標示）</label>
       <label class="wide">備註<textarea id="eNote" rows="3"></textarea></label>
     </div>
-    <datalist id="ownerList"></datalist><datalist id="quoteList"></datalist>
+    <datalist id="ownerList"></datalist><datalist id="quoteList"></datalist><datalist id="projectList"></datalist>
     <div class="btn-row end">
       <button type="button" id="eSave" class="primary">儲存</button>
       <button type="button" id="eDup">複製（+7 天）</button>
@@ -111,40 +130,37 @@
 <dialog id="dlgBatch" class="no-print">
   <form method="dialog" class="dlg-head"><h2>批次新增</h2><button class="x" aria-label="關閉">✕</button></form>
   <div class="dlg-body">
-    <p class="hint">一行一項，格式與上方快速新增相同。可以直接從 LINE、備忘錄、Excel 貼上多行。</p>
-    <textarea id="bText" rows="8" placeholder="12/9 14:00 會議 與協會討論&#10;12/12 採購 薑餅屋材料&#10;12/20-12/22 活動 聖誕市集&#10;每週五 行政 週結整理"></textarea>
+    <p class="hint">一行一項，寫法和上方快速新增相同。可以直接從 LINE、備忘錄、Excel 貼上多行。</p>
+    <textarea id="bText" rows="8" placeholder="12/9 14:00 會議 與協會討論&#10;12/12 採購 薑餅屋材料 #聖誕活動&#10;12/20-12/22 活動 聖誕市集 #聖誕活動&#10;每週五 行政 週結整理"></textarea>
     <div id="bPreview" class="batch-preview"></div>
-    <div class="btn-row end">
-      <button type="button" id="bGo" class="primary">全部加入</button>
-    </div>
+    <div class="btn-row end"><button type="button" id="bGo" class="primary">全部加入</button></div>
   </div>
 </dialog>
 
 <!-- ===== 模板 ===== -->
 <dialog id="dlgTpl" class="no-print">
-  <form method="dialog" class="dlg-head"><h2>常用流程模板</h2><button class="x" aria-label="關閉">✕</button></form>
+  <form method="dialog" class="dlg-head"><h2>用模板建立整個活動</h2><button class="x" aria-label="關閉">✕</button></form>
   <div class="dlg-body">
-    <p class="hint">選一個流程、填活動日，系統會自動排好每個步驟的日期（例如活動前 7 天備料、活動後 7 天請款）。</p>
+    <p class="hint">選一個流程、填活動日，系統自動排好每一步的日期（例如活動前 7 天備料、活動後 7 天請款），而且全部歸在同一個活動底下，在「時程」可以一眼看完。</p>
     <div class="grid">
       <label>模板<select id="tSel"></select></label>
-      <label>基準日（活動日／開課日）<input id="tDate" type="date"></label>
-      <label class="wide">客戶或活動名稱（會加在每個項目前面，選填）<input id="tName" autocomplete="off" placeholder="例：○○飯店"></label>
+      <label>活動日（基準日）<input id="tDate" type="date"></label>
+      <label class="wide">活動名稱（例：○○飯店聖誕活動）<input id="tName" autocomplete="off" placeholder="不填就用模板名稱"></label>
     </div>
     <div id="tPreview" class="batch-preview"></div>
-    <div class="btn-row">
-      <button type="button" id="tGo" class="primary">建立這些工作</button>
-    </div>
-    <h3>編輯模板</h3>
-    <p class="hint">每行一步：<code>相對天數 分類 項目</code>。負數＝基準日之前，0＝當天，正數＝之後。要跨多天可寫 <code>0~2 活動 項目</code>。</p>
-    <div class="grid">
-      <label class="wide">模板名稱<input id="tEditName" autocomplete="off"></label>
-      <label class="wide">步驟<textarea id="tEditSteps" rows="8" spellcheck="false"></textarea></label>
-    </div>
-    <div class="btn-row">
-      <button type="button" id="tSave">儲存這個模板</button>
-      <button type="button" id="tNew">另存為新模板</button>
-      <button type="button" id="tDelTpl" class="link danger">刪除這個模板</button>
-    </div>
+    <div class="btn-row"><button type="button" id="tGo" class="primary">建立這些工作</button></div>
+    <details class="howto"><summary>編輯或新增模板</summary>
+      <p class="hint">每行一步：<code>相對天數 分類 項目</code>。負數＝活動日之前，0＝當天，正數＝之後。要跨多天可寫 <code>0~2 活動 項目</code>。</p>
+      <div class="grid">
+        <label class="wide">模板名稱<input id="tEditName" autocomplete="off"></label>
+        <label class="wide">步驟<textarea id="tEditSteps" rows="8" spellcheck="false"></textarea></label>
+      </div>
+      <div class="btn-row">
+        <button type="button" id="tSave">儲存這個模板</button>
+        <button type="button" id="tNew">另存為新模板</button>
+        <button type="button" id="tDelTpl" class="link danger">刪除這個模板</button>
+      </div>
+    </details>
   </div>
 </dialog>
 
@@ -152,31 +168,27 @@
 <dialog id="dlgQuotes" class="no-print">
   <form method="dialog" class="dlg-head"><h2>從報價單匯入活動</h2><button class="x" aria-label="關閉">✕</button></form>
   <div class="dlg-body">
-    <p class="hint">列出報價單總表中「客戶同意」的案子，把「活動日期時間」轉成工作計畫，不用再抄一次。已匯入過的會標示。</p>
+    <p class="hint">列出報價單總表中「客戶同意」的案子，把「活動日期時間」轉成工作計畫，每個案子自成一個活動。已匯入過的會標示。</p>
     <label class="chk"><input type="checkbox" id="qFollow" checked> 同時建立「確認尾款」提醒（活動後 7 天，已收全額者不建立）</label>
     <div id="qList" class="quote-list"></div>
-    <div class="btn-row end">
-      <button type="button" id="qGo" class="primary">匯入勾選的項目</button>
-    </div>
+    <div class="btn-row end"><button type="button" id="qGo" class="primary">匯入勾選的項目</button></div>
   </div>
 </dialog>
 
 <!-- ===== 匯入 / 匯出 ===== -->
 <dialog id="dlgIO" class="no-print">
-  <form method="dialog" class="dlg-head"><h2>匯入 / 匯出</h2><button class="x" aria-label="關閉">✕</button></form>
+  <form method="dialog" class="dlg-head"><h2>匯入 / 匯出 / 備份</h2><button class="x" aria-label="關閉">✕</button></form>
   <div class="dlg-body">
     <h3>匯入舊的 Google 試算表</h3>
     <p class="hint">在 Google 試算表選「檔案 → 下載 → 逗號分隔值 (.csv)」，再選擇檔案。每列的格子只要有填內容，就視為那天有工作；連續的日子會合併成一條橫條。</p>
     <input type="file" id="ioCsv" accept=".csv,text/csv">
     <div id="ioCsvPreview" class="batch-preview"></div>
     <div class="btn-row"><button type="button" id="ioCsvGo" class="primary" hidden>確認匯入</button></div>
-
     <h3>匯出</h3>
     <div class="btn-row">
-      <button type="button" id="ioCsvOut">目前區間 CSV（同原試算表格式）</button>
+      <button type="button" id="ioCsvOut">目前時程 CSV（同原試算表格式）</button>
       <button type="button" id="ioIcs">行事曆檔 .ics（Google 日曆／手機）</button>
     </div>
-
     <h3>備份</h3>
     <div class="btn-row">
       <button type="button" id="ioJson">匯出完整備份（JSON）</button>
@@ -189,19 +201,16 @@
 <dialog id="dlgSettings" class="no-print">
   <form method="dialog" class="dlg-head"><h2>設定</h2><button class="x" aria-label="關閉">✕</button></form>
   <div class="dlg-body">
-    <h3>分類</h3>
+    <h3>分類與顏色</h3>
     <p class="hint">快速新增時，文字裡出現分類名稱或關鍵字，就會自動歸到該分類。關鍵字用逗號分隔。</p>
     <div id="catEdit" class="cat-edit"></div>
     <div class="btn-row"><button type="button" id="catAdd">＋ 新增分類</button></div>
-
     <h3>休息日</h3>
-    <p class="hint">週六、週日會自動標色。其他休息日（國定假日、公司休假）請在甘特表上方的日期欄<b>連點兩下</b>切換，或在這裡移除。</p>
+    <p class="hint">週六、週日會自動標色。其他休息日（國定假日、公司休假）請在「時程」上方的日期欄<b>連點兩下</b>切換，或在這裡移除。</p>
     <div id="holList" class="hol-list"></div>
-
     <h3>雲端</h3>
     <p id="ghState" class="gh-state"></p>
     <div class="btn-row"><button type="button" id="btnPull">立即同步</button></div>
-
     <div class="btn-row end"><button type="button" id="setSave" class="primary">儲存設定</button></div>
   </div>
 </dialog>

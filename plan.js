@@ -34,7 +34,9 @@ const wdn = s => '日一二三四五六'[dow(s)];
 const validIso = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && iso(pd(s)) === s;
 const today = () => iso(new Date());
 const ymd = (y, m, d) => `${y}-${pad2(m)}-${pad2(d)}`;
+const lastOfMonth = s => { const d = pd(s); return iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
 const fmtRange = t => t.end > t.start ? `${md(t.start)}–${md(t.end)}` : `${md(t.start)}(${wdn(t.start)})`;
+const minD = (a, b) => (a < b ? a : b), maxD = (a, b) => (a > b ? a : b);
 
 /* ================= 資料 ================= */
 const STATUS = ['待辦', '進行中', '完成', '暫緩'];
@@ -75,6 +77,7 @@ function defaultData() {
 const normTask = t => ({
   id: t.id || uid(), cat: t.cat || 'other', title: String(t.title ?? ''), start: t.start, end: t.end && t.end >= t.start ? t.end : t.start,
   time: t.time || '', status: STATUS.includes(t.status) ? t.status : '待辦', owner: t.owner || '', note: t.note || '', quote: t.quote || '',
+  project: String(t.project || '').trim(), pri: t.pri ? 1 : 0,
   series: t.series || '', srcQuote: t.srcQuote || '', srcKind: t.srcKind || '', createdAt: t.createdAt || Date.now(), updatedAt: t.updatedAt || Date.now()
 });
 function loadData() {
@@ -87,8 +90,15 @@ function loadData() {
   return d;
 }
 let data = loadData();
-const UI = Object.assign({ view: 'gantt', days: 28, start: null, month: null, group: false, hide: false }, store.get(KEY.ui, {}));
-if (!validIso(UI.start)) UI.start = mondayOf(today());
+
+const U0 = store.get(KEY.ui, {});
+const UI = Object.assign({ v: 2, view: 'home', zoom: 'day', range: 'auto', group: 'project', past: false, month: null, guide: false, collapsed: [] }, U0);
+if (U0.v !== 2) Object.assign(UI, { v: 2, view: 'home', zoom: 'day', range: 'auto', group: 'project', collapsed: [] });   // 新版第一次開啟：回到「今天」首頁
+if (!['home', 'gantt', 'month'].includes(UI.view)) UI.view = 'home';
+if (!['day', 'week', 'month'].includes(UI.zoom)) UI.zoom = 'day';
+if (!['auto', 'all', 'month', 'q'].includes(UI.range)) UI.range = 'auto';
+if (!['project', 'cat', 'none'].includes(UI.group)) UI.group = 'project';
+if (!Array.isArray(UI.collapsed)) UI.collapsed = [];
 if (!/^\d{4}-\d{2}$/.test(UI.month || '')) UI.month = today().slice(0, 7);
 const F = { kw: '', cats: new Set(), status: '', owner: '' };
 const saveUI = () => store.set(KEY.ui, UI);
@@ -178,7 +188,7 @@ async function flush() {
     await gh.update('plan.json', remote => {
       remote = remote && typeof remote === 'object' ? remote : {};
       remote.v = 1;
-      let tasks = Array.isArray(remote.tasks) ? remote.tasks : [];
+      const tasks = Array.isArray(remote.tasks) ? remote.tasks : [];
       const idx = new Map(tasks.map((t, i) => [t.id, i]));
       snap.forEach((t, id) => { if (idx.has(id)) tasks[idx.get(id)] = t; else tasks.push(t); });
       remote.tasks = tasks.filter(t => !del.has(t.id));
@@ -220,7 +230,7 @@ async function pull(quiet) {
   } catch (e) { setCloud('同步失敗', true); if (!quiet) toast('同步失敗：' + (e.message || e)); return false; }
 }
 
-/* ================= 快速輸入解析（日期、時間、分類、負責人、重複） ================= */
+/* ================= 快速輸入解析（日期、時間、分類、負責人、專案、重要、重複） ================= */
 const WDIDX = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const normText = s => String(s || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248))
   .replace(/：/g, ':').replace(/／/g, '/').replace(/[～〜]/g, '~').replace(/　/g, ' ');
@@ -315,8 +325,10 @@ function occurrences(w) {
 function parseLine(raw, ref = today()) {
   let line = normText(raw).trim();
   if (!line) return null;
-  let owner = '';
-  line = line.replace(/[@＠]\s*([^\s@＠,，;；]+)/, (m, n) => { owner = n; return ' '; });
+  let owner = '', project = '', pri = 0;
+  line = line.replace(/[@＠]\s*([^\s@＠#＃,，;；]+)/, (m, n) => { owner = n; return ' '; });
+  line = line.replace(/[#＃]\s*([^\s@＠#＃,，;；]+)/, (m, n) => { project = n; return ' '; });
+  if (/[!！]/.test(line) || /(^|\s)重要(?=\s|$)/.test(line)) { pri = 1; line = line.replace(/[!！]/g, ' ').replace(/(^|\s)重要(?=\s|$)/, ' '); }
   const w = parseWhen(line, ref);
   let rest = w.rest, cat = null;
   const hitName = data.cats.find(c => rest.startsWith(c.name) && (rest.length === c.name.length || /^\s/.test(rest.slice(c.name.length))));
@@ -328,7 +340,7 @@ function parseLine(raw, ref = today()) {
   }
   if (!cat) cat = fallbackCat();
   const warns = [];
-  const base = { cat: cat.id, title: rest || cat.name, time: w.time, owner, status: '待辦', note: '' };
+  const base = { cat: cat.id, title: rest || cat.name, time: w.time, owner, project, pri, status: '待辦', note: '' };
   if (w.rec) {
     const o = occurrences(w);
     if (o.defaulted) warns.push(`未指定次數，先建立 ${o.list.length} 次（可加「共 N 次」或「到 M/D」）`);
@@ -339,95 +351,294 @@ function parseLine(raw, ref = today()) {
   const start = w.start || ref, end = w.end && w.end >= start ? w.end : start;
   return { tasks: [{ ...base, start, end, series: '' }], warns, cat };
 }
-const previewHtml = (res) => {
+const previewHtml = res => {
   if (!res) return '';
   const t = res.tasks, c = res.cat, first = t[0];
   const what = t.length > 1 ? `${md(first.start)}(${wdn(first.start)}) 起共 ${t.length} 次` : fmtRange(first);
   return `<span class="pv"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</span>`
     + `<span class="pv">📅 ${esc(what)}${first.time ? ' ' + esc(first.time) : ''}</span>`
-    + `<span class="pv">${esc(first.title)}</span>` + (first.owner ? `<span class="pv">👤 ${esc(first.owner)}</span>` : '')
+    + `<span class="pv">${first.pri ? '★ ' : ''}${esc(first.title)}</span>` + (first.owner ? `<span class="pv">👤 ${esc(first.owner)}</span>` : '')
+    + (first.project ? `<span class="pv">📁 ${esc(first.project)}</span>` : '')
     + res.warns.map(x => `<span class="pv warn">${esc(x)}</span>`).join('');
 };
 
-/* ================= 篩選與排序 ================= */
+/* ================= 共用：篩選、倒數、活動（專案）統計 ================= */
 const done = t => t.status === '完成';
+const fullTitle = t => (t.project ? t.project + '｜' : '') + t.title;
 function matches(t) {
-  if (F.cats.size && F.cats.has(t.cat)) return false;                 // F.cats 存的是「被關掉」的分類
+  if (F.cats.has(t.cat)) return false;                 // F.cats 存的是「被關掉」的分類
   if (F.status && t.status !== F.status) return false;
   if (F.owner && t.owner !== F.owner) return false;
-  if (UI.hide && done(t)) return false;
   const kw = F.kw.trim().toLowerCase();
-  if (kw && ![t.title, t.note, t.owner, t.quote, catOf(t.cat).name].join(' ').toLowerCase().includes(kw)) return false;
+  if (kw && ![t.title, t.note, t.owner, t.quote, t.project, catOf(t.cat).name].join(' ').toLowerCase().includes(kw)) return false;
   return true;
 }
 const catIdx = id => Math.max(0, data.cats.findIndex(c => c.id === id));
-const byDate = (a, b) => a.start.localeCompare(b.start) || (a.time || '').localeCompare(b.time || '') || a.end.localeCompare(b.end) || a.createdAt - b.createdAt;
+const byDate = (a, b) => a.start.localeCompare(b.start) || (b.pri - a.pri) || (a.time || '').localeCompare(b.time || '') || a.end.localeCompare(b.end) || a.createdAt - b.createdAt;
 const visible = () => data.tasks.filter(matches);
 const overlaps = (t, a, b) => t.end >= a && t.start <= b;
-
-/* ================= 畫面：摘要、篩選列 ================= */
-function renderSummary() {
-  const td = today(), ws = mondayOf(td), we = addD(ws, 6), ms = td.slice(0, 7);
-  const open = data.tasks.filter(t => !done(t));
-  const todayN = open.filter(t => overlaps(t, td, td)).length;
-  const weekN = open.filter(t => overlaps(t, ws, we)).length;
-  const late = open.filter(t => t.end < td && t.status !== '暫緩').length;
-  const mon = data.tasks.filter(t => t.start.slice(0, 7) === ms);
-  const rate = mon.length ? Math.round(mon.filter(done).length * 100 / mon.length) : null;
-  const card = (k, v, cls = '') => `<div class="sum-card ${cls}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
-  $('#summary').innerHTML = card('今天待辦', todayN) + card('本週待辦', weekN) + card('已逾期未完成', late, late ? 'bad' : '')
-    + card('本月完成率', rate == null ? '—' : rate + '%') + card('全部項目', data.tasks.length);
+const isLate = t => !done(t) && t.status !== '暫緩' && t.end < today();
+function cdInfo(t) {
+  if (done(t)) return null;
+  const td = today();
+  if (t.end < td) return { txt: `逾期 ${diff(t.end, td)} 天`, cls: 'late' };
+  if (t.start <= td) return { txt: t.end > t.start ? `進行中・到 ${md(t.end)}` : '今天', cls: 'now' };
+  const n = diff(td, t.start);
+  return { txt: n === 1 ? '明天' : `${n} 天後`, cls: n <= 3 ? 'soon' : n <= 7 ? 'week' : 'far' };
 }
+const cdHtml = t => { const c = cdInfo(t); return c ? `<span class="cd ${c.cls}">${esc(c.txt)}</span>` : ''; };
+function projectStats() {
+  const m = new Map();
+  data.tasks.forEach(t => { if (t.project) { if (!m.has(t.project)) m.set(t.project, []); m.get(t.project).push(t); } });
+  return [...m.entries()].map(([name, ts]) => {
+    ts.sort(byDate);
+    const open = ts.filter(t => !done(t));
+    return { name, ts, start: ts.map(t => t.start).sort()[0], end: ts.map(t => t.end).sort().pop(), done: ts.length - open.length, total: ts.length, next: open[0], late: open.some(isLate) };
+  });
+}
+
+/* ================= 畫面：控制列、篩選、分頁 ================= */
 function renderFilters() {
   $('#fStatus').innerHTML = '<option value="">全部狀態</option>' + STATUS.map(s => `<option${F.status === s ? ' selected' : ''}>${s}</option>`).join('');
   const owners = [...new Set(data.tasks.map(t => t.owner).filter(Boolean))].sort();
   if (F.owner && !owners.includes(F.owner)) F.owner = '';
   $('#fOwner').innerHTML = '<option value="">全部負責人</option>' + owners.map(o => `<option${F.owner === o ? ' selected' : ''}>${esc(o)}</option>`).join('');
   $('#ownerList').innerHTML = owners.map(o => `<option value="${esc(o)}">`).join('');
+  $('#projectList').innerHTML = [...new Set(data.tasks.map(t => t.project).filter(Boolean))].sort().map(o => `<option value="${esc(o)}">`).join('');
   $('#quoteList').innerHTML = quotesLocal().map(q => `<option value="${esc(q.no)}">${esc(q.customer?.name || '')}</option>`).join('');
-  $('#catChips').innerHTML = data.cats.map(c => `<span class="chip${F.cats.has(c.id) ? ' off' : ''}" data-cat="${esc(c.id)}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</span>`).join('');
-  $('#fHide').checked = !!UI.hide; $('#fGroup').checked = !!UI.group; $('#spanSel').value = String(UI.days);
+  $('#catChips').innerHTML = data.cats.map(c => `<span class="chip${F.cats.has(c.id) ? ' off' : ''}" data-cat="${esc(c.id)}" title="點一下顯示／隱藏這個分類"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</span>`).join('');
+}
+function renderTools() {
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === UI.view));
-  $('#grpWrap').hidden = UI.view !== 'gantt'; $('#spanSel').hidden = UI.view !== 'gantt';
+  $('#tools').hidden = UI.view === 'home';
+  $$('.only-gantt').forEach(el => { el.hidden = UI.view !== 'gantt'; });
+  $$('#zoomSeg button').forEach(b => b.classList.toggle('on', b.dataset.zoom === UI.zoom));
+  $$('#rangeSeg button').forEach(b => b.classList.toggle('on', b.dataset.range === UI.range));
+  $('#groupSel').value = UI.group; $('#fPast').checked = !!UI.past; $('#fKw').value = F.kw;
+  $('#legend').hidden = UI.view === 'home';
+  $('#legendTip').textContent = UI.view === 'gantt' ? '拖曳橫條改日期・拖兩端調長度・雙擊空白處新增・雙擊日期欄標休息日' : '點項目可編輯・雙擊空白處可在該日新增';
+  $('#nav').querySelector('#navToday').textContent = UI.view === 'month' ? '回到本月' : '回到今天';
 }
 
-/* ================= 畫面：甘特表 ================= */
-const cwFor = n => (n <= 14 ? 60 : n <= 21 ? 48 : n <= 28 ? 40 : n <= 35 ? 34 : 30);
-const dayCls = (d, hol, td) => ['c', [0, 6].includes(dow(d)) ? 'we' : '', hol.has(d) ? 'hol' : '', d === td ? 'today' : '', dow(d) === 1 ? 'mon' : ''].filter(Boolean).join(' ');
-function geom(t, start, n, cw) {
-  const last = addD(start, n - 1);
-  if (t.end < start || t.start > last) return null;
-  const cs = t.start < start ? start : t.start, ce = t.end > last ? last : t.end;
-  return { left: diff(start, cs) * cw, width: (diff(cs, ce) + 1) * cw - 2, cutl: t.start < start, cutr: t.end > last };
+/* ================= 畫面：今天（首頁） ================= */
+const EXAMPLES = ['明天 14:00 會議 與客戶討論', '12/20-12/22 活動 聖誕市集 #聖誕活動', '每週三 19:00 上課 茶道', '下週五 請款 ○○公司 !'];
+function homeItem(t, showDate = true) {
+  const c = catOf(t.cat);
+  return `<div class="hi${done(t) ? ' done' : ''}${t.pri ? ' pri' : ''}" data-id="${esc(t.id)}"><input type="checkbox" class="chk-done" aria-label="完成" ${done(t) ? 'checked' : ''}>`
+    + `<div class="hi-main"><div class="hi-t">${t.pri ? '<span class="star">★</span>' : ''}<span class="open">${esc(t.title)}</span></div>`
+    + `<div class="hi-m"><span class="tag" style="background:${esc(c.color)}">${esc(c.name)}</span>${t.project ? `<span class="pj">📁 ${esc(t.project)}</span>` : ''}`
+    + (showDate ? `<span>${esc(fmtRange(t))}${t.time ? ' ' + esc(t.time) : ''}</span>` : (t.time ? `<span>${esc(t.time)}</span>` : ''))
+    + (t.owner ? `<span>👤 ${esc(t.owner)}</span>` : '') + (t.quote ? `<span>報價單 ${esc(t.quote)}</span>` : '') + (t.status === '進行中' || t.status === '暫緩' ? `<span>${esc(t.status)}</span>` : '') + '</div></div>'
+    + cdHtml(t) + '</div>';
 }
-function barLabel(t) { return (t.time ? t.time.slice(0, 5) + ' ' : '') + t.title; }
-function barTitle(t) { return `${catOf(t.cat).name}｜${t.title}\n${fmtRange(t)}${t.time ? ' ' + t.time : ''}｜${t.status}${t.owner ? '｜' + t.owner : ''}${t.note ? '\n' + t.note : ''}`; }
-function renderGantt() {
-  const start = UI.start, n = UI.days, cw = cwFor(n), td = today(), hol = new Set(data.holidays);
-  const last = addD(start, n - 1);
-  const days = Array.from({ length: n }, (_, i) => addD(start, i));
-  const all = visible(), rows = all.filter(t => overlaps(t, start, last));
-  rows.sort(UI.group ? (a, b) => catIdx(a.cat) - catIdx(b.cat) || byDate(a, b) : byDate);
-  $('#navLabel').textContent = `${md(start)} – ${md(last)}`;
-  $('#hintLine').textContent = (all.length - rows.length ? `這個區間外還有 ${all.length - rows.length} 項（用 ‹ › 切換）。` : '') + '拖曳橫條可改日期、拖兩端可調長度、雙擊空白格可在該日新增、雙擊上方日期可標示休息日。';
-  const head = `<div class="g-row g-head"><div class="g-meta"><div class="no">項次</div><div class="cat">分類</div><div class="ttl0">項目</div><div class="dt">日期</div></div>`
-    + `<div class="g-days" style="--cw:${cw}px">${days.map(d => `<div class="${dayCls(d, hol, td)}" data-d="${d}" title="雙擊切換休息日"><b>${md(d)}</b><i>${wdn(d)}</i></div>`).join('')}</div></div>`;
-  let body = '', gi = -1, lastCat = null, i = 0;
-  if (!rows.length) body = '<div class="empty">這個區間沒有工作。可以用上方的快速新增輸入，或雙擊日期格。</div>';
-  rows.forEach(t => {
-    if (UI.group && t.cat !== lastCat) { lastCat = t.cat; body += `<div class="g-group">${esc(catOf(t.cat).name)}</div>`; }
-    i++;
-    const c = catOf(t.cat), g = geom(t, start, n, cw), late = !done(t) && t.end < td && t.status !== '暫緩';
-    body += `<div class="g-row${done(t) ? ' done' : ''}${late ? ' late' : ''}" data-id="${esc(t.id)}">`
-      + `<div class="g-meta"><div class="no">${i}</div><div class="cat"><span class="tag" style="background:${esc(c.color)}">${esc(c.name)}</span></div>`
-      + `<div class="ttl" title="${esc(barTitle(t))}"><input type="checkbox" class="chk-done" aria-label="完成" ${done(t) ? 'checked' : ''}> <span class="open">${esc(t.title)}</span>${t.owner ? `<small>@${esc(t.owner)}</small>` : ''}</div>`
-      + `<div class="dt">${esc(fmtRange(t))}${t.time ? '<br><small>' + esc(t.time) + '</small>' : ''}</div></div>`
-      + `<div class="g-days" style="--cw:${cw}px" data-cw="${cw}">${days.map(d => `<div class="${dayCls(d, hol, td)}" data-d="${d}"></div>`).join('')}`
-      + (g ? (() => { const short = g.width < 80; return `<div class="g-bar s${STATUS.indexOf(t.status)}${g.cutl ? ' cutl' : ''}${g.cutr ? ' cutr' : ''}${short ? ' short' : ''}" data-id="${esc(t.id)}" style="left:${g.left + 1}px;width:${g.width}px;background:${esc(c.color)}" title="${esc(barTitle(t))}"><span class="h l"></span>${short ? '' : esc(barLabel(t))}<span class="h r"></span></div>`
-        + (short ? `<span class="g-lab s${STATUS.indexOf(t.status)}" style="left:${g.left + g.width + 6}px">${esc(barLabel(t))}</span>` : ''); })() : '')
-      + '</div></div>';
+function renderHome() {
+  const td = today(), ws = mondayOf(td), we = addD(ws, 6), open = data.tasks.filter(t => !done(t));
+  const late = open.filter(isLate).sort(byDate);
+  const todayL = open.filter(t => overlaps(t, td, td) && !isLate(t)).sort(byDate);
+  const soon = open.filter(t => t.start > td && t.start <= addD(td, 7)).sort(byDate);
+  const later = open.filter(t => t.start > addD(td, 7)).sort(byDate);
+  const weekN = open.filter(t => overlaps(t, ws, we)).length;
+  const ms = td.slice(0, 7), mon = data.tasks.filter(t => t.start.slice(0, 7) === ms);
+  const rate = mon.length ? Math.round(mon.filter(done).length * 100 / mon.length) + '%' : '—';
+  const col = (cls, title, list, none) => `<section class="h-col ${cls}"><h3>${title}<span>${list.length}</span></h3>${list.length ? list.map(t => homeItem(t, cls !== 'today')).join('') : `<div class="none">${none}</div>`}</section>`;
+  const guide = UI.guide ? '' : `<section class="guide"><h2>👋 三步開始使用</h2><p>不用學，照著做一次就會了。這個框框看完可以關掉，之後在右上角「更多功能 → 使用說明」可再打開。</p>
+    <div class="g-steps">
+      <div class="g-step"><div class="n">1</div><h3>打一行字，新增工作</h3><p>在最上面的輸入框打：<code>明天 14:00 會議 與客戶討論</code>，按 Enter。日期、時間、分類會自動判斷。</p><button type="button" data-act="try" class="primary">幫我填入範例</button></div>
+      <div class="g-step"><div class="n">2</div><h3>一次建立整個活動</h3><p>有活動要辦？選模板、填活動日，備料、請款等每一步的日期自動排好，並歸在同一個活動底下。</p><button type="button" data-act="tpl">開啟模板</button></div>
+      <div class="g-step"><div class="n">3</div><h3>到「時程」看全部</h3><p>每個活動一條時間軸，可用「日／週／月」縮放，一直往右看未來，也能收合只看大方向。</p><button type="button" data-act="gantt">看時程</button></div>
+    </div><button type="button" class="link close" data-act="guide-close">我知道了，關閉這個說明</button></section>`;
+  const projs = projectStats().filter(p => p.done < p.total).sort((a, b) => (a.next ? a.next.start : 'z').localeCompare(b.next ? b.next.start : 'z'));
+  const pcards = projs.slice(0, 12).map(p => {
+    const cls = p.late ? 'late' : (p.next && p.next.start <= addD(td, 7) ? 'soon' : '');
+    return `<div class="pc ${cls}" data-proj="${esc(p.name)}" title="點一下到時程查看"><h4><span>${esc(p.name)}</span>${p.next ? cdHtml(p.next) : ''}</h4>`
+      + `<div class="rng">${esc(md(p.start))} – ${esc(md(p.end))}　共 ${diff(p.start, p.end) + 1} 天</div>`
+      + `<div class="bar"><i style="width:${Math.round(p.done * 100 / p.total)}%"></i></div><div class="rng">${p.done} / ${p.total} 項完成</div>`
+      + (p.next ? `<div class="nx">下一步：<b>${esc(p.next.title)}</b>（${esc(md(p.next.start))}）</div>` : '') + '</div>';
+  }).join('');
+  const recent = data.tasks.filter(t => done(t) && t.end >= addD(td, -14)).sort((a, b) => b.end.localeCompare(a.end));
+  $('#view').className = 'view';
+  $('#view').innerHTML = guide
+    + `<div class="h-head"><h2>今天　${md(td)}（週${wdn(td)}）</h2><div class="sum">逾期 <b style="color:var(--red)">${late.length}</b>　今天 <b>${todayL.length}</b>　本週待辦 <b>${weekN}</b>　本月完成率 <b>${rate}</b></div></div>`
+    + (!data.tasks.length && UI.guide ? '<div class="empty">還沒有任何工作。在最上面的輸入框打一行字，按 Enter 就會出現在這裡。</div>' : '')
+    + `<div class="h-cols">${col('late', '⚠ 逾期未完成', late, '沒有逾期 👍')}${col('today', '☀ 今天要做', todayL, '今天沒有排工作')}${col('soon', '📆 接下來 7 天', soon, '未來 7 天沒有排工作')}</div>`
+    + (pcards ? `<h3 class="h-sec">進行中的活動／專案 <small>點卡片到「時程」看完整時間軸</small></h3><div class="pcards">${pcards}</div>` : '')
+    + (later.length ? `<h3 class="h-sec">更之後 <small>共 ${later.length} 項</small></h3><div class="later">${later.slice(0, 12).map(t => homeItem(t)).join('')}</div>${later.length > 12 ? '<p class="hint">還有更多，請到「時程」查看。</p>' : ''}` : '')
+    + (recent.length ? `<details class="recent"><summary>最近 14 天已完成（${recent.length}）</summary><div class="later">${recent.map(t => homeItem(t)).join('')}</div></details>` : '');
+}
+
+/* ================= 畫面：時程（連續時間軸，可縮放） ================= */
+const ZOOM = { day: 38, week: 14, month: 4 };
+const META_W = 450;
+const G = { extraB: 0, extraA: 0, range: null, cw: 38, ready: false, lock: false, focus: null };
+const idxOf = d => diff(G.range.s, d);
+
+function ganttList() {   // 時間一直過：已完成超過 7 天的舊項目自動收起（可勾「顯示已結束的舊項目」）
+  const cut = addD(today(), -7);
+  return visible().filter(t => UI.past || UI.range === 'all' || !(done(t) && t.end < cut));
+}
+function calcRange(list) {
+  const td = today(); let s, e;
+  const mn = list.length ? list.map(t => t.start).sort()[0] : td, mx = list.length ? list.map(t => t.end).sort().pop() : td;
+  if (UI.range === 'all') { s = addD(minD(td, mn), -3); e = addD(maxD(td, mx), 7); }
+  else if (UI.range === 'month') { s = td.slice(0, 7) + '-01'; e = lastOfMonth(td); }
+  else if (UI.range === 'q') { s = mondayOf(td); e = addD(td, 90); }
+  else {
+    s = addD(td, -7);
+    const eo = list.filter(t => !done(t)).map(t => t.start).sort()[0];   // 還沒做完的舊項目一定要看得到
+    if (eo && eo < s) s = maxD(eo, addD(td, -90));
+    e = maxD(addD(td, { day: 35, week: 190, month: 430 }[UI.zoom]), addD(mx, 7)); if (e > addD(td, 800)) e = addD(td, 800);
+  }
+  s = mondayOf(addD(s, -G.extraB)); e = addD(mondayOf(addD(e, G.extraA)), 6);
+  return { s, e, n: diff(s, e) + 1 };
+}
+function geom(s, e) {
+  const R = G.range, cw = G.cw;
+  if (e < R.s || s > R.e) return null;
+  const cs = s < R.s ? R.s : s, ce = e > R.e ? R.e : e;
+  return { left: diff(R.s, cs) * cw, width: Math.max(6, (diff(cs, ce) + 1) * cw - 2), cutl: s < R.s, cutr: e > R.e };
+}
+function ganttRows(list) {
+  const mode = UI.group, rows = [];
+  if (mode === 'none') { list.slice().sort(byDate).forEach(t => rows.push({ type: 'task', t, proj: '' })); return rows; }
+  const keyOf = t => (mode === 'cat' ? t.cat : t.project || '');
+  const groups = new Map();
+  list.forEach(t => { const k = keyOf(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
+  const arr = [...groups.entries()].map(([k, ts]) => ({ k, ts: ts.sort(byDate), s: ts.map(t => t.start).sort()[0], e: ts.map(t => t.end).sort().pop() }));
+  if (mode === 'cat') arr.sort((a, b) => catIdx(a.k) - catIdx(b.k));
+  else arr.sort((a, b) => (a.k === '' ? 1 : 0) - (b.k === '' ? 1 : 0) || a.s.localeCompare(b.s));
+  arr.forEach(g => {
+    const key = (mode === 'cat' ? 'c:' : 'p:') + g.k, col = UI.collapsed.includes(key);
+    rows.push({ type: 'group', key, mode, k: g.k, name: mode === 'cat' ? catOf(g.k).name : (g.k || '單項工作（沒有歸在活動底下）'), ts: g.ts, s: g.s, e: g.e, collapsed: col, single: mode === 'project' && g.k === '' });
+    if (!col) g.ts.forEach(t => rows.push({ type: 'task', t, proj: mode === 'project' ? g.k : '' }));
   });
-  $('#view').className = 'view'; $('#view').innerHTML = `<div class="gantt" id="gantt" data-start="${start}" data-n="${n}">${head}${body}</div>`;
+  return rows;
+}
+function headHtml(R, cw, hol, td) {
+  let h = '', cur = R.s;
+  while (cur <= R.e) {
+    const mEnd = lastOfMonth(cur), segEnd = mEnd < R.e ? mEnd : R.e, d = pd(cur), w = (diff(cur, segEnd) + 1) * cw;
+    h += `<div class="mb" style="left:${diff(R.s, cur) * cw}px;width:${w}px">${w >= 100 ? d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月' : (d.getMonth() + 1) + '月'}</div>`;
+    cur = addD(segEnd, 1);
+  }
+  if (UI.zoom === 'day') {
+    for (let i = 0; i < R.n; i++) {
+      const d = addD(R.s, i), cls = ['hd', [0, 6].includes(dow(d)) ? 'we' : '', hol.has(d) ? 'hol' : '', d === td ? 'today' : '', dow(d) === 1 ? 'mon' : ''].filter(Boolean).join(' ');
+      h += `<div class="${cls}" data-d="${d}" style="left:${i * cw}px;width:${cw}px" title="雙擊切換休息日"><b>${md(d)}</b><i>${wdn(d)}</i></div>`;
+    }
+  } else if (UI.zoom === 'week') {
+    for (let i = 0; i < R.n; i += 7) {
+      const d = addD(R.s, i), has = td >= d && td <= addD(d, 6);
+      h += `<div class="hd wk${has ? ' today' : ''}" style="left:${i * cw}px;width:${7 * cw}px">${md(d)}</div>`;
+    }
+  }
+  return h;
+}
+function overlayHtml(R, cw, hol, td) {
+  const L = i => META_W + i * cw, n = R.n; let h = '';
+  if (UI.zoom === 'day') h += `<div class="g-ov grid" style="left:${META_W}px;width:${n * cw}px;background-size:${cw}px 100%"></div>`;
+  else if (UI.zoom === 'week') h += `<div class="g-ov grid" style="left:${META_W}px;width:${n * cw}px;background-size:${7 * cw}px 100%"></div>`;
+  if (cw >= 10) for (let i = 0; i < n; i++) { if (dow(addD(R.s, i)) === 6) h += `<div class="g-ov we" style="left:${L(i)}px;width:${Math.min(2, n - i) * cw}px"></div>`; }
+  if (UI.zoom === 'month') { let cur = addD(lastOfMonth(R.s), 1); while (cur <= R.e) { h += `<div class="g-ov mline" style="left:${L(diff(R.s, cur))}px"></div>`; cur = addD(lastOfMonth(cur), 1); } }
+  data.holidays.forEach(d => { if (d >= R.s && d <= R.e) h += `<div class="g-ov hol" style="left:${L(diff(R.s, d))}px;width:${Math.max(cw, 3)}px"></div>`; });
+  if (td >= R.s && td <= R.e) {
+    const i = diff(R.s, td);
+    if (UI.zoom === 'day') h += `<div class="g-ov today" style="left:${L(i)}px;width:${cw}px"></div>`;
+    h += `<div class="g-ov tline" style="left:${L(i) + (UI.zoom === 'day' ? Math.round(cw / 2) - 1 : 0)}px"></div>`;
+  }
+  return h;
+}
+const barLabel = t => (t.pri ? '★ ' : '') + (t.time ? t.time.slice(0, 5) + ' ' : '') + t.title;
+const barTitle = t => `${t.project ? '📁' + t.project + '\n' : ''}${catOf(t.cat).name}｜${t.title}\n${fmtRange(t)}${t.time ? ' ' + t.time : ''}｜${t.status}${t.owner ? '｜' + t.owner : ''}${t.note ? '\n' + t.note : ''}`;
+function taskRowHtml(r, no) {
+  const t = r.t, c = catOf(t.cat), g = geom(t.start, t.end), late = isLate(t), cd = cdHtml(t);
+  const st = STATUS.indexOf(t.status), short = g && g.width < 80;
+  const bar = g ? `<div class="g-bar s${st}${t.pri ? ' pri' : ''}${late ? ' late' : ''}${g.cutl ? ' cutl' : ''}${g.cutr ? ' cutr' : ''}${short ? ' short' : ''}" data-id="${esc(t.id)}" style="left:${g.left + 1}px;width:${g.width}px;background:${esc(c.color)}" title="${esc(barTitle(t))}"><span class="h l"></span>${short ? '' : esc(barLabel(t))}<span class="h r"></span></div>`
+    + (short ? `<span class="g-lab s${st}${t.pri ? ' pri' : ''}" style="left:${g.left + g.width + 6}px">${esc(barLabel(t))}</span>` : '') : '';
+  return `<div class="g-row${done(t) ? ' done' : ''}${late ? ' late' : ''}${t.pri ? ' pri' : ''}" data-id="${esc(t.id)}">`
+    + `<div class="g-meta"><div class="no">${no}</div><div class="cat"><span class="tag" style="background:${esc(c.color)}">${esc(c.name)}</span></div>`
+    + `<div class="ttl" title="${esc(barTitle(t))}"><input type="checkbox" class="chk-done" aria-label="完成" ${done(t) ? 'checked' : ''}>${t.pri ? '<span class="star">★</span>' : ''}<span class="open">${esc(t.title)}</span>${t.owner ? `<small>@${esc(t.owner)}</small>` : ''}${UI.group !== 'project' && t.project ? `<small>📁${esc(t.project)}</small>` : ''}</div>`
+    + `<div class="dt">${esc(fmtRange(t))}<br>${t.time ? `<small>${esc(t.time.slice(0, 5))}</small>` : ''}${cd}</div></div>`
+    + `<div class="g-days" data-proj="${esc(r.proj || '')}">${bar}</div></div>`;
+}
+function groupRowHtml(g) {
+  const dn = g.ts.filter(done).length, total = g.ts.length, cw = G.cw;
+  const label = g.mode === 'cat' ? `<span class="tag" style="background:${esc(catOf(g.k).color)}">${esc(g.name)}</span>` : `<span class="nm" title="${esc(g.name)}">${esc(g.name)}</span>`;
+  let days = '';
+  if (!g.single) {
+    const gm = geom(g.s, g.e);
+    if (gm) {
+      days = `<div class="g-sum" style="left:${gm.left + 1}px;width:${gm.width}px" title="${esc(g.name)}：${esc(md(g.s))}–${esc(md(g.e))}，${dn}/${total} 完成"><i style="width:${Math.round(dn * 100 / total)}%"></i></div>`;
+      g.ts.filter(t => catOf(t.cat).name === '活動').forEach(t => { const m = geom(t.start, t.start); if (m) days += `<span class="g-dia" style="left:${m.left + Math.round(cw / 2)}px;color:${esc(catOf(t.cat).color)}" title="${esc(t.title)} ${esc(md(t.start))}">◆</span>`; });
+    }
+  }
+  const stat = g.single ? `${total} 項` : `${dn}/${total} 完成・${md(g.s)}–${md(g.e)}`;
+  return `<div class="g-row g-grp"><div class="g-meta" data-key="${esc(g.key)}" title="點一下${g.collapsed ? '展開' : '收合'}"><span class="caret">${g.collapsed ? '▸' : '▾'}</span>${label}<span class="stat">${esc(stat)}</span></div>`
+    + `<div class="g-days" data-proj="${g.mode === 'project' ? esc(g.k) : ''}">${days}</div></div>`;
+}
+function renderGantt(opt = {}) {
+  const old = $('#gantt'), keep = !!old && !opt.focus && !opt.center, saved = keep ? { l: old.scrollLeft, t: old.scrollTop } : null;
+  const cw = G.cw = ZOOM[UI.zoom], td = today(), hol = new Set(data.holidays);
+  const list = ganttList(), R = G.range = calcRange(list), rows = ganttRows(list);
+  let no = 0, body = rows.map(r => (r.type === 'group' ? groupRowHtml(r) : taskRowHtml(r, ++no))).join('');
+  if (!rows.length) body = '<div class="g-empty" style="position:sticky;left:0;max-width:900px">這段時間沒有工作。<br>在最上面的輸入框打一行字，或雙擊這裡的空白處新增。</div>';
+  const W = META_W + R.n * cw, hh = UI.zoom === 'day' ? 62 : UI.zoom === 'week' ? 44 : 22;
+  $('#view').className = 'view';
+  $('#view').innerHTML = `<div class="gantt z-${UI.zoom}" id="gantt" data-cw="${cw}" style="--cw:${cw}px;--n:${R.n};--W:${W}px;--hh:${hh}px"><div class="g-inner">`
+    + `<div class="g-head"><div class="g-meta"><div class="no">項次</div><div class="cat">分類</div><div>項目</div><div>日期／倒數</div></div><div class="g-days">${headHtml(R, cw, hol, td)}</div></div>`
+    + `<div class="g-body">${overlayHtml(R, cw, hol, td)}${body}</div></div></div>`;
+  const el = $('#gantt'); G.ready = false;
+  el.addEventListener('scroll', onGanttScroll, { passive: true });
+  if (saved) { el.scrollLeft = saved.l + (opt.shiftPx || 0); el.scrollTop = saved.t; }
+  else if (opt.center) scrollCenter(opt.center);
+  else scrollToDate(opt.focus || td);
+  setTimeout(() => { G.ready = true; }, 150);
+  updateNavLabel();
+}
+function scrollToDate(d, pad = 90) {
+  const el = $('#gantt'); if (!el || !G.range) return;
+  const i = d < G.range.s ? 0 : d > G.range.e ? G.range.n - 1 : idxOf(d);
+  el.scrollLeft = Math.max(0, i * G.cw - pad);
+}
+function scrollCenter(d) {
+  const el = $('#gantt'); if (!el || !G.range) return;
+  const i = d < G.range.s ? 0 : d > G.range.e ? G.range.n - 1 : idxOf(d);
+  el.scrollLeft = Math.max(0, i * G.cw - (el.clientWidth - META_W) / 2);
+}
+function centerDate() {
+  const el = $('#gantt'); if (!el || !G.range) return today();
+  const i = Math.max(0, Math.min(G.range.n - 1, Math.floor((el.scrollLeft + (el.clientWidth - META_W) / 2) / G.cw)));
+  return addD(G.range.s, i);
+}
+function updateNavLabel() {
+  if (UI.view === 'month') { const [y, m] = UI.month.split('-'); $('#navLabel').textContent = `${y} 年 ${+m} 月`; return; }
+  const el = $('#gantt'); if (!el || !G.range) return;
+  const a = addD(G.range.s, Math.min(G.range.n - 1, Math.floor(el.scrollLeft / G.cw)));
+  const b = addD(a, Math.max(1, Math.floor((el.clientWidth - META_W) / G.cw)) - 1);
+  $('#navLabel').textContent = `${a.slice(0, 4) === b.slice(0, 4) ? '' : a.slice(0, 4) + '/'}${md(a)} – ${b.slice(0, 4) === a.slice(0, 4) ? '' : b.slice(0, 4) + '/'}${md(b)}`;
+}
+let scrollRaf = 0;
+function onGanttScroll() {
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0; updateNavLabel();
+    if (!G.ready || G.lock || !(UI.range === 'auto' || UI.range === 'all')) return;
+    const el = $('#gantt'); if (!el) return;
+    if (el.scrollLeft + el.clientWidth > el.scrollWidth - 160 && G.extraA < 720) extend('after');
+    else if (el.scrollLeft < 40 && G.extraB < 720) extend('before');
+  });
+}
+function extend(which) {   // 往右（未來）或往左（更早）自動多接 4 週
+  G.lock = true;
+  if (which === 'after') { G.extraA += 28; renderGantt(); } else { G.extraB += 28; renderGantt({ shiftPx: 28 * G.cw }); }
+  setTimeout(() => { G.lock = false; }, 200);
+}
+function pageNav(dir) {
+  if (UI.view === 'month') { const [y, m] = UI.month.split('-').map(Number), d = new Date(y, m - 1 + dir, 1); UI.month = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; saveUI(); renderAll(); return; }
+  const el = $('#gantt'); if (!el) return;
+  const page = Math.max(200, el.clientWidth - META_W) * 0.8;
+  if (dir < 0 && el.scrollLeft < page && (UI.range === 'auto' || UI.range === 'all') && G.extraB < 720) extend('before');
+  if (dir > 0 && el.scrollLeft + el.clientWidth + page > el.scrollWidth - 160 && (UI.range === 'auto' || UI.range === 'all') && G.extraA < 720) extend('after');
+  $('#gantt').scrollBy({ left: dir * page, behavior: 'smooth' });
 }
 
 /* ================= 畫面：月曆 ================= */
@@ -436,53 +647,24 @@ function renderMonth() {
   const first = ymd(y, m, 1), gridStart = mondayOf(first);
   const lastDay = ymd(y, m, new Date(y, m, 0).getDate()), gridEnd = addD(mondayOf(lastDay), 6);
   const weeks = (diff(gridStart, gridEnd) + 1) / 7, list = visible();
-  $('#navLabel').textContent = `${y} 年 ${m} 月`;
-  $('#hintLine').textContent = '點項目可編輯；雙擊空白處可在該日新增；點「+N」跳到該週的甘特表。';
   let cells = '';
   for (let k = 0; k < weeks * 7; k++) {
     const d = addD(gridStart, k), ts = list.filter(t => overlaps(t, d, d)).sort(byDate), isOut = d.slice(0, 7) !== UI.month;
     const cls = ['m-cell', isOut ? 'out' : '', [0, 6].includes(dow(d)) ? 'we' : '', hol.has(d) ? 'hol' : '', d === td ? 'today' : ''].filter(Boolean).join(' ');
     cells += `<div class="${cls}" data-d="${d}"><div class="n">${+d.slice(8)}</div>`
-      + ts.slice(0, 4).map(t => `<span class="m-pill s${STATUS.indexOf(t.status)}" data-id="${esc(t.id)}" style="background:${esc(catOf(t.cat).color)}" title="${esc(barTitle(t))}">${esc(barLabel(t))}</span>`).join('')
+      + ts.slice(0, 4).map(t => `<span class="m-pill s${STATUS.indexOf(t.status)}${t.pri ? ' pri' : ''}${isLate(t) ? ' late' : ''}" data-id="${esc(t.id)}" style="background:${esc(catOf(t.cat).color)}" title="${esc(barTitle(t))}">${esc(barLabel({ ...t, title: fullTitle(t) }))}</span>`).join('')
       + (ts.length > 4 ? `<div class="m-more" data-week="${d}">+${ts.length - 4} 項</div>` : '') + '</div>';
   }
   $('#view').className = 'view';
   $('#view').innerHTML = `<div class="month"><div class="m-head">${'一二三四五六日'.split('').map(x => `<div>${x}</div>`).join('')}</div><div class="m-grid">${cells}</div></div>`;
+  updateNavLabel();
 }
 
-/* ================= 畫面：待辦清單 ================= */
-function renderList() {
-  const td = today(), ws = mondayOf(td), we = addD(ws, 6), nws = addD(ws, 7), nwe = addD(ws, 13);
-  const list = visible();
-  const open = list.filter(t => !done(t)).sort(byDate);
-  const sec = (title, arr, cls = '') => arr.length ? `<div class="ag-sec ${cls}"><h3><span>${title}</span><span>${arr.length} 項</span></h3>${arr.map(itemHtml).join('')}</div>` : '';
-  const sets = [
-    ['逾期未完成', open.filter(t => t.end < td && t.status !== '暫緩'), 'late'],
-    ['今天', open.filter(t => overlaps(t, td, td))],
-    ['明天', open.filter(t => overlaps(t, addD(td, 1), addD(td, 1)) && !overlaps(t, td, td))],
-    ['本週其餘', open.filter(t => t.start > addD(td, 1) && t.start <= we)],
-    ['下週', open.filter(t => t.start >= nws && t.start <= nwe)],
-    ['之後', open.filter(t => t.start > nwe)],
-    ['暫緩', open.filter(t => t.status === '暫緩' && t.end < td)]
-  ];
-  const recent = list.filter(t => done(t) && t.end >= addD(td, -14)).sort((a, b) => b.end.localeCompare(a.end));
-  $('#navLabel').textContent = '依日期排列';
-  $('#hintLine').textContent = '勾選方塊就是完成；點項目名稱可編輯。逾期未完成的會置頂。';
-  const html = sets.map(s => sec(...s)).join('') + sec('最近 14 天已完成', recent);
-  $('#view').className = 'view';
-  $('#view').innerHTML = `<div class="agenda">${html || '<div class="empty">沒有待辦項目 🎉</div>'}</div>`;
-}
-function itemHtml(t) {
-  const c = catOf(t.cat);
-  return `<div class="ag-item${done(t) ? ' done' : ''}" data-id="${esc(t.id)}"><input type="checkbox" class="chk-done" aria-label="完成" ${done(t) ? 'checked' : ''}>`
-    + `<div class="dd">${esc(fmtRange(t))}${t.time ? ' ' + esc(t.time.slice(0, 5)) : ''}</div><div class="cc"><span class="tag" style="background:${esc(c.color)}">${esc(c.name)}</span></div>`
-    + `<div><span class="t open">${esc(t.title)}</span>${t.note ? `<div class="m">${esc(t.note)}</div>` : ''}</div><div class="m">${esc([t.owner && '@' + t.owner, t.quote && '報價單 ' + t.quote, t.status !== '待辦' && t.status !== '完成' && t.status].filter(Boolean).join('　'))}</div></div>`;
-}
-
-function renderAll() {
-  renderSummary(); renderFilters();
-  $('#navPrev').hidden = $('#navNext').hidden = UI.view === 'list';
-  if (UI.view === 'gantt') renderGantt(); else if (UI.view === 'month') renderMonth(); else renderList();
+let focusReq = null;
+function renderAll(opt = {}) {
+  renderFilters(); renderTools();
+  if (UI.view === 'home') renderHome(); else if (UI.view === 'gantt') renderGantt(Object.assign({}, focusReq ? { focus: focusReq } : {}, opt)); else renderMonth();
+  focusReq = null;
   $('#offline').hidden = gh.on();
   setCloud(P.up.size || P.del.size || P.meta ? '待同步' : '已同步');
 }
@@ -495,21 +677,22 @@ function addTasks(drafts, msg) {
   renderAll(); toast(msg || `已新增 ${made.length} 項`);
   return made;
 }
-function revealDate(d) {   // 新增的項目不在目前區間時，把畫面移過去
-  if (UI.view === 'gantt') { if (d < UI.start || d > addD(UI.start, UI.days - 1)) { UI.start = mondayOf(d); saveUI(); } }
-  else if (UI.view === 'month') { if (d.slice(0, 7) !== UI.month) { UI.month = d.slice(0, 7); saveUI(); } }
+function revealDate(d) {   // 新增的項目不在目前畫面時，把畫面移過去
+  if (UI.view === 'month' && d.slice(0, 7) !== UI.month) { UI.month = d.slice(0, 7); saveUI(); }
+  if (UI.view === 'gantt' && G.range && (d < G.range.s || d > G.range.e)) focusReq = d;
 }
 function saveTask(t, patch) { Object.assign(t, patch, { updatedAt: Date.now() }); t.end = t.end && t.end >= t.start ? t.end : t.start; changed([t.id]); }
 
 let editing = null;
-function openEdit(id, preset) {
+function openEdit(id, preset = {}) {
   const t = id ? taskById(id) : null; editing = t ? t.id : null;
-  const v = t || { cat: (preset && preset.cat) || fallbackCat().id, status: '待辦', title: '', start: (preset && preset.start) || today(), end: '', time: '', owner: '', quote: '', note: '' };
+  const v = t || { cat: preset.cat || fallbackCat().id, status: '待辦', title: '', start: preset.start || today(), end: '', time: '', owner: '', quote: '', note: '', project: preset.project || '', pri: 0 };
   $('#eHead').textContent = t ? '編輯工作' : '新增工作';
   $('#eCat').innerHTML = data.cats.map(c => `<option value="${esc(c.id)}"${c.id === v.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
   $('#eStatus').innerHTML = STATUS.map(s => `<option${s === v.status ? ' selected' : ''}>${s}</option>`).join('');
   $('#eTitle').value = v.title; $('#eStart').value = v.start; $('#eEnd').value = v.end && v.end !== v.start ? v.end : '';
   $('#eTime').value = v.time; $('#eOwner').value = v.owner; $('#eQuote').value = v.quote; $('#eNote').value = v.note;
+  $('#eProject').value = v.project || ''; $('#ePri').checked = !!v.pri;
   $('#eDup').hidden = $('#eDel').hidden = !t; $('#eDelSeries').hidden = !(t && t.series && data.tasks.filter(x => x.series === t.series).length > 1);
   $('#dlgEdit').showModal(); setTimeout(() => $('#eTitle').focus(), 30);
 }
@@ -518,7 +701,8 @@ function saveEdit() {
   if (!validIso(start)) { toast('請選擇開始日期'); return; }
   let end = $('#eEnd').value; if (!validIso(end) || end < start) end = start;
   const patch = { cat: $('#eCat').value, status: $('#eStatus').value, title: $('#eTitle').value.trim() || catOf($('#eCat').value).name, start, end,
-    time: $('#eTime').value.trim(), owner: $('#eOwner').value.trim(), quote: $('#eQuote').value.trim(), note: $('#eNote').value };
+    time: $('#eTime').value.trim(), owner: $('#eOwner').value.trim(), quote: $('#eQuote').value.trim(), note: $('#eNote').value,
+    project: $('#eProject').value.trim(), pri: $('#ePri').checked ? 1 : 0 };
   if (editing) { saveTask(taskById(editing), patch); }
   else { const now = Date.now(); const t = normTask({ ...patch, id: uid(), createdAt: now, updatedAt: now }); data.tasks.push(t); changed([t.id]); revealDate(start); }
   $('#dlgEdit').close(); renderAll(); toast('已儲存');
@@ -531,16 +715,20 @@ function toggleDone(id, on) {
   const t = taskById(id); if (!t) return;
   saveTask(t, { status: on ? '完成' : (t.status === '完成' ? '待辦' : t.status) }); renderAll();
 }
+function toggleFold(key) {
+  const i = UI.collapsed.indexOf(key); if (i >= 0) UI.collapsed.splice(i, 1); else UI.collapsed.push(key);
+  saveUI(); renderAll();
+}
 
-/* ================= 甘特表互動（拖曳、點擊、雙擊） ================= */
+/* ================= 互動：拖曳、點擊、雙擊 ================= */
 let drag = null, lastPT = 'mouse';
 function bindView() {
   const view = $('#view');
   view.addEventListener('pointerdown', e => {
     lastPT = e.pointerType;
     const bar = e.target.closest('.g-bar'); if (!bar || e.button !== 0 || e.pointerType === 'touch') return;
-    const t = taskById(bar.dataset.id), cw = +bar.parentElement.dataset.cw; if (!t) return;
-    drag = { t, bar, cw, x0: e.clientX, dd: 0, mode: e.target.classList.contains('l') ? 'l' : e.target.classList.contains('r') ? 'r' : 'm', s: t.start, e: t.end, moved: false };
+    const t = taskById(bar.dataset.id); if (!t) return;
+    drag = { t, bar, cw: G.cw, x0: e.clientX, dd: 0, mode: e.target.classList.contains('l') ? 'l' : e.target.classList.contains('r') ? 'r' : 'm', s: t.start, e: t.end, moved: false };
     try { bar.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
   });
   view.addEventListener('pointermove', e => {
@@ -554,7 +742,7 @@ function bindView() {
     else if (drag.mode === 'l') { s = addD(s, dd); if (s > en) s = en; }
     else { en = addD(en, dd); if (en < s) en = s; }
     drag.ns = s; drag.ne = en;
-    const g = geom({ start: s, end: en }, UI.start, UI.days, drag.cw);
+    const g = geom(s, en);
     drag.bar.classList.add('dragging');
     if (g) { drag.bar.style.display = ''; drag.bar.style.left = g.left + 1 + 'px'; drag.bar.style.width = g.width + 'px'; } else drag.bar.style.display = 'none';
   });
@@ -575,29 +763,51 @@ function bindView() {
     if (chk) { toggleDone(chk.closest('[data-id]').dataset.id, chk.checked); return; }
     const op = e.target.closest('.open'); if (op) { openEdit(op.closest('[data-id]').dataset.id); return; }
     const pill = e.target.closest('.m-pill'); if (pill) { openEdit(pill.dataset.id); return; }
-    const more = e.target.closest('.m-more'); if (more) { UI.view = 'gantt'; UI.start = mondayOf(more.dataset.week); saveUI(); renderAll(); }
+    const more = e.target.closest('.m-more'); if (more) { UI.view = 'gantt'; focusReq = more.dataset.week; saveUI(); renderAll(); return; }
+    const grp = e.target.closest('.g-grp .g-meta'); if (grp) { toggleFold(grp.dataset.key); return; }
+    const pc = e.target.closest('.pc'); if (pc) {
+      const p = projectStats().find(x => x.name === pc.dataset.proj);
+      UI.view = 'gantt'; UI.group = 'project'; UI.collapsed = UI.collapsed.filter(k => k !== 'p:' + pc.dataset.proj);
+      if (UI.range === 'month' || UI.range === 'q') UI.range = 'auto';
+      focusReq = p ? addD(p.start, -3) : today(); G.extraA = G.extraB = 0; saveUI(); renderAll(); return;
+    }
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      const a = act.dataset.act;
+      if (a === 'try') { const q = $('#qa'); q.value = '明天 14:00 會議 與客戶討論'; q.dispatchEvent(new Event('input')); q.focus(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+      else if (a === 'tpl') $('#btnTpl').click();
+      else if (a === 'gantt') { UI.view = 'gantt'; saveUI(); renderAll(); }
+      else if (a === 'guide-close') { UI.guide = true; saveUI(); renderAll(); }
+    }
   });
   view.addEventListener('dblclick', e => {
-    const head = e.target.closest('.g-head .c[data-d]');
+    const head = e.target.closest('.g-head .hd[data-d]');
     if (head) {
       const d = head.dataset.d, i = data.holidays.indexOf(d);
       if (i >= 0) data.holidays.splice(i, 1); else data.holidays.push(d);
       changed([], { meta: true }); renderAll(); toast(i >= 0 ? `${md(d)} 已取消休息日` : `${md(d)} 已標為休息日`); return;
     }
-    if (e.target.closest('.g-bar')) return;
-    const cell = e.target.closest('.g-body .c[data-d], .g-days .c[data-d], .m-cell[data-d]');
-    if (cell && cell.dataset.d) {
-      const row = cell.closest('.g-row'), t = row && taskById(row.dataset.id);
-      openEdit(null, { start: cell.dataset.d, cat: t && UI.group ? t.cat : undefined });
+    if (e.target.closest('.g-bar') || e.target.closest('.g-meta')) return;
+    const days = e.target.closest('.g-body .g-days');
+    if (days && G.range) {
+      const r = days.getBoundingClientRect(), i = Math.max(0, Math.min(G.range.n - 1, Math.floor((e.clientX - r.left) / G.cw)));
+      openEdit(null, { start: addD(G.range.s, i), project: days.dataset.proj || '' }); return;
     }
+    const cell = e.target.closest('.m-cell[data-d]');
+    if (cell && !e.target.closest('.m-pill')) openEdit(null, { start: cell.dataset.d });
   });
 }
 
 /* ================= 快速新增列 ================= */
 function bindQuick() {
   const input = $('#qa');
-  const upd = () => { const r = parseLine(input.value); $('#qaPreview').innerHTML = r ? previewHtml(r) : '<span>輸入後會在這裡顯示判斷結果；沒寫日期就排在今天。Enter 加入，也可用 <b>@名字</b> 指定負責人。</span>'; };
+  const upd = () => {
+    const r = parseLine(input.value);
+    $('#qaPreview').innerHTML = r ? previewHtml(r)
+      : '<span>試試看（點一下就會填入）：</span>' + EXAMPLES.map(x => `<span class="pv ex" data-ex="${esc(x)}">${esc(x)}</span>`).join('');
+  };
   input.addEventListener('input', upd);
+  $('#qaPreview').addEventListener('click', e => { const ex = e.target.closest('.ex'); if (ex) { input.value = ex.dataset.ex; upd(); input.focus(); } });
   const go = () => {
     const r = parseLine(input.value); if (!r) { input.focus(); return; }
     addTasks(r.tasks, r.tasks.length > 1 ? `已建立 ${r.tasks.length} 項重複工作` : `已新增：${r.tasks[0].title}`);
@@ -614,8 +824,7 @@ function batchParse() {
 function bindBatch() {
   $('#btnBatch').addEventListener('click', () => { $('#dlgBatch').showModal(); $('#bText').focus(); });
   $('#bText').addEventListener('input', () => {
-    const rows = batchParse();
-    $('#bPreview').innerHTML = rows.map(({ res }) => `<div class="bp-row"><span class="d">${esc(res.tasks.length > 1 ? md(res.tasks[0].start) + ' 起 ×' + res.tasks.length : fmtRange(res.tasks[0]))}</span>${previewHtml({ ...res, warns: [] }).replace(/<span class="pv">📅[^]*?<\/span>/, '')}${res.warns.length ? '<span class="pv warn">' + esc(res.warns[0]) + '</span>' : ''}</div>`).join('');
+    $('#bPreview').innerHTML = batchParse().map(({ res }) => `<div class="bp-row"><span class="d">${esc(res.tasks.length > 1 ? md(res.tasks[0].start) + ' 起 ×' + res.tasks.length : fmtRange(res.tasks[0]))}</span>${previewHtml({ ...res, warns: [] }).replace(/<span class="pv">📅[^]*?<\/span>/, '')}${res.warns.length ? '<span class="pv warn">' + esc(res.warns[0]) + '</span>' : ''}</div>`).join('');
   });
   $('#bGo').addEventListener('click', () => {
     const rows = batchParse(); if (!rows.length) { toast('請先貼上內容'); return; }
@@ -634,6 +843,7 @@ function textToSteps(text) {
   });
 }
 let tplId = null;
+const tplBaseName = n => String(n || '').replace(/（範例[^）]*）/, '').trim();
 function tplFill() {
   $('#tSel').innerHTML = data.templates.map(t => `<option value="${esc(t.id)}"${t.id === tplId ? ' selected' : ''}>${esc(t.name)}</option>`).join('');
   tplId = $('#tSel').value || null;
@@ -642,24 +852,25 @@ function tplFill() {
   tplPreview();
 }
 function tplDrafts() {
-  const t = data.templates.find(x => x.id === tplId), base = $('#tDate').value, name = $('#tName').value.trim();
+  const t = data.templates.find(x => x.id === tplId), base = $('#tDate').value;
   if (!t || !validIso(base)) return [];
+  const project = $('#tName').value.trim() || tplBaseName(t.name);
   return t.steps.map(s => {
     const c = catByName(s.cat) || fallbackCat();
-    return { cat: c.id, title: (name ? name + ' ' : '') + s.title, start: addD(base, s.a), end: addD(base, s.b != null && s.b >= s.a ? s.b : s.a), time: '', owner: '', status: '待辦', note: '', series: '' };
+    return { cat: c.id, title: s.title, project, start: addD(base, s.a), end: addD(base, s.b != null && s.b >= s.a ? s.b : s.a), time: '', owner: '', status: '待辦', note: '', series: '' };
   });
 }
 function tplPreview() {
   const ds = tplDrafts();
-  $('#tPreview').innerHTML = ds.length ? ds.map(d => `<div class="bp-row"><span class="d">${esc(fmtRange(d))}</span><span class="pv"><span class="dot" style="background:${esc(catOf(d.cat).color)}"></span>${esc(catOf(d.cat).name)}</span><span>${esc(d.title)}</span></div>`).join('') : '<span class="hint">選擇模板並填寫基準日後，會在這裡預覽。</span>';
+  $('#tPreview').innerHTML = ds.length ? `<div class="bp-row"><b>📁 ${esc(ds[0].project)}</b>　${esc(md(ds[0].start))} – ${esc(md(ds[ds.length - 1].end))}</div>` + ds.map(d => `<div class="bp-row"><span class="d">${esc(fmtRange(d))}</span><span class="pv"><span class="dot" style="background:${esc(catOf(d.cat).color)}"></span>${esc(catOf(d.cat).name)}</span><span>${esc(d.title)}</span></div>`).join('') : '<span class="hint">選擇模板並填寫活動日後，會在這裡預覽。</span>';
 }
 function bindTpl() {
-  $('#btnTpl').addEventListener('click', () => { if (!tplId && data.templates[0]) tplId = data.templates[0].id; if (!$('#tDate').value) $('#tDate').value = addD(today(), 14); tplFill(); $('#dlgTpl').showModal(); });
+  $('#btnTpl').addEventListener('click', () => { if (!tplId && data.templates[0]) tplId = data.templates[0].id; if (!$('#tDate').value) $('#tDate').value = addD(today(), 21); tplFill(); $('#dlgTpl').showModal(); });
   $('#tSel').addEventListener('change', () => { tplId = $('#tSel').value; tplFill(); });
   $('#tDate').addEventListener('input', tplPreview); $('#tName').addEventListener('input', tplPreview);
   $('#tGo').addEventListener('click', () => {
-    const ds = tplDrafts(); if (!ds.length) { toast('請選擇模板並填寫基準日'); return; }
-    $('#dlgTpl').close(); addTasks(ds, `已建立 ${ds.length} 項工作`);
+    const ds = tplDrafts(); if (!ds.length) { toast('請選擇模板並填寫活動日'); return; }
+    $('#dlgTpl').close(); addTasks(ds, `已建立「${ds[0].project}」共 ${ds.length} 項`);
   });
   const readEdit = () => {
     const steps = textToSteps($('#tEditSteps').value), name = $('#tEditName').value.trim();
@@ -702,6 +913,7 @@ function renderQuoteList() {
   }).join('') + (pending ? `<p class="hint">另有 ${pending} 件「洽談中」，客戶同意後才會出現在這裡。</p>` : '')
     : '<div class="empty">還沒有「客戶同意」的報價單。到報價單系統的「總表」把客戶同意改成「客戶同意」，並填寫活動日期時間，就會出現在這裡。</div>';
 }
+function mergeQuotes(local, cloud) { const m = new Map(local.map(x => [x.id, x])); cloud.forEach(x => { const o = m.get(x.id); if (!o || (x.updatedAt || 0) >= (o.updatedAt || 0)) m.set(x.id, x); }); return [...m.values()]; }
 function bindQuotes() {
   $('#btnQuotes').addEventListener('click', async () => {
     renderQuoteList(); $('#dlgQuotes').showModal();
@@ -715,17 +927,16 @@ function bindQuotes() {
       const chk = $('.qchk', row); if (!chk || chk.disabled || !chk.checked) return;
       const x = qCands[+row.dataset.i], ev = qEventDate(x), date = $('.qdate', row).value;
       if (!validIso(date)) return;
-      const end = date === ev.date && ev.end >= date ? ev.end : date, name = x.customer?.name || '';
-      drafts.push({ cat: (catByName('活動') || fallbackCat()).id, title: name ? `${name}（${x.no}）` : `報價單 ${x.no}`, start: date, end, time: ev.time, owner: '', status: '待辦', note: x.track?.note || '', quote: x.no, srcQuote: x.id, srcKind: 'event', series: '' });
+      const end = date === ev.date && ev.end >= date ? ev.end : date, name = x.customer?.name || '', project = name || `報價單 ${x.no}`;
+      drafts.push({ cat: (catByName('活動') || fallbackCat()).id, title: '活動當天', project, start: date, end, time: ev.time, owner: '', status: '待辦', note: x.track?.note || '', quote: x.no, srcQuote: x.id, srcKind: 'event', series: '' });
       if ($('#qFollow').checked && x.track?.pay !== '已收全額') {
-        drafts.push({ cat: (catByName('行政') || fallbackCat()).id, title: `確認尾款${name ? '：' + name : ''}`, start: addD(end, 7), end: addD(end, 7), time: '', owner: '', status: '待辦', note: '', quote: x.no, srcQuote: x.id, srcKind: 'follow', series: '' });
+        drafts.push({ cat: (catByName('行政') || fallbackCat()).id, title: '確認尾款', project, start: addD(end, 7), end: addD(end, 7), time: '', owner: '', status: '待辦', note: '', quote: x.no, srcQuote: x.id, srcKind: 'follow', series: '' });
       }
     });
     if (!drafts.length) { toast('沒有可匯入的項目（請勾選並確認日期）'); return; }
     $('#dlgQuotes').close(); addTasks(drafts, `已從報價單匯入 ${drafts.length} 項`);
   });
 }
-function mergeQuotes(local, cloud) { const m = new Map(local.map(x => [x.id, x])); cloud.forEach(x => { const o = m.get(x.id); if (!o || (x.updatedAt || 0) >= (o.updatedAt || 0)) m.set(x.id, x); }); return [...m.values()]; }
 
 /* ================= 匯入 / 匯出 ================= */
 function download(name, text, type) {
@@ -735,11 +946,11 @@ function download(name, text, type) {
 const stampNow = () => today().replace(/-/g, '');
 function csvCell(v) { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function exportCsv() {
-  const start = UI.start, n = UI.days, last = addD(start, n - 1), days = Array.from({ length: n }, (_, i) => addD(start, i));
-  const rows = visible().filter(t => overlaps(t, start, last)).sort(byDate);
+  const list = ganttList(), R = calcRange(list), days = Array.from({ length: R.n }, (_, i) => addD(R.s, i));
+  const rows = list.filter(t => overlaps(t, R.s, R.e)).sort(byDate);
   const out = [['項次', '分類', '項目', '日期', ...days.map(md)], ['', '', '', '', ...days.map(wdn)]];
-  rows.forEach((t, i) => out.push([i + 1, catOf(t.cat).name, t.title, fmtRange(t) + (t.time ? ' ' + t.time : ''), ...days.map(d => (d >= t.start && d <= t.end ? (t.time && t.start === t.end ? t.time.slice(0, 5) : '●') : ''))]));
-  download(`工作計畫_${md(start).replace('/', '')}-${md(last).replace('/', '')}.csv`, '\ufeff' + out.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+  rows.forEach((t, i) => out.push([i + 1, catOf(t.cat).name, fullTitle(t), fmtRange(t) + (t.time ? ' ' + t.time : ''), ...days.map(d => (d >= t.start && d <= t.end ? (t.time && t.start === t.end ? t.time.slice(0, 5) : '●') : ''))]));
+  download(`工作計畫_${md(R.s).replace('/', '')}-${md(R.e).replace('/', '')}.csv`, '\ufeff' + out.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 const icsEsc = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 function exportIcs() {
@@ -750,7 +961,7 @@ function exportIcs() {
     L.push('BEGIN:VEVENT', `UID:${t.id}@leday-plan`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`);
     if (m && t.start === t.end) { L.push(`DTSTART:${dt(t.start, m[1])}`, `DTEND:${dt(t.end, m[2] || m[1])}`); }
     else L.push(`DTSTART;VALUE=DATE:${t.start.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addD(t.end, 1).replace(/-/g, '')}`);
-    L.push(`SUMMARY:${icsEsc(`[${catOf(t.cat).name}] ${t.title}`)}`);
+    L.push(`SUMMARY:${icsEsc(`[${catOf(t.cat).name}] ${fullTitle(t)}`)}`);
     const desc = [t.owner && `負責人：${t.owner}`, t.quote && `報價單：${t.quote}`, t.note].filter(Boolean).join('\n'); if (desc) L.push(`DESCRIPTION:${icsEsc(desc)}`);
     L.push('END:VEVENT');
   });
@@ -791,7 +1002,7 @@ function csvToTasks(text) {
     if (marks.length && marks.every(c => /^[日一二三四五六]$/.test(String(r[c.ci]).trim())) && !String(r[ci.title] || '').trim()) return;   // 星期列
     if (!marks.length) { if (ci.title >= 0 && String(r[ci.title] || '').trim()) skipped.push(r[ci.title]); return; }
     const catName = ci.cat >= 0 ? String(r[ci.cat] || '').trim() : '', title = ci.title >= 0 ? String(r[ci.title] || '').trim() : '';
-    let cat = catByName(catName); if (!cat && catName) { newCats.add(catName); }
+    const cat = catByName(catName); if (!cat && catName) newCats.add(catName);
     let run = null;
     const flush1 = () => { if (!run) return; tasks.push({ catName, cat: cat ? cat.id : null, title: title || catName || '（未命名）', start: run.s, end: run.e, time: run.time, note: run.note, owner: '', status: '待辦', series: '' }); run = null; };
     marks.forEach(mk => {
@@ -878,24 +1089,35 @@ function bindSettings() {
 }
 
 /* ================= 事件與啟動 ================= */
-function shift(dir) {
-  if (UI.view === 'gantt') UI.start = addD(UI.start, dir * UI.days);
-  else if (UI.view === 'month') { const [y, m] = UI.month.split('-').map(Number), d = new Date(y, m - 1 + dir, 1); UI.month = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; }
-  saveUI(); renderAll();
-}
 function bindChrome() {
-  $$('.tabs button').forEach(b => b.addEventListener('click', () => { UI.view = b.dataset.view; saveUI(); renderAll(); }));
-  $('#navPrev').addEventListener('click', () => shift(-1)); $('#navNext').addEventListener('click', () => shift(1));
-  $('#navToday').addEventListener('click', () => { UI.start = mondayOf(today()); UI.month = today().slice(0, 7); saveUI(); renderAll(); });
-  $('#spanSel').addEventListener('change', e => { UI.days = +e.target.value; saveUI(); renderAll(); });
-  $('#fKw').addEventListener('input', e => { F.kw = e.target.value; renderAll(); $('#fKw').focus(); });
+  $$('.tabs button').forEach(b => b.addEventListener('click', () => { UI.view = b.dataset.view; saveUI(); renderAll(); window.scrollTo({ top: 0 }); }));
+  $('#navPrev').addEventListener('click', () => pageNav(-1)); $('#navNext').addEventListener('click', () => pageNav(1));
+  $('#navToday').addEventListener('click', () => {
+    if (UI.view === 'month') { UI.month = today().slice(0, 7); saveUI(); renderAll(); return; }
+    G.extraA = G.extraB = 0; focusReq = today(); renderAll();
+  });
+  $$('#zoomSeg button').forEach(b => b.addEventListener('click', () => {
+    const c = centerDate(); UI.zoom = b.dataset.zoom; G.extraA = G.extraB = 0; saveUI(); renderTools(); renderGantt({ center: c });
+  }));
+  $$('#rangeSeg button').forEach(b => b.addEventListener('click', () => {
+    UI.range = b.dataset.range; G.extraA = G.extraB = 0;
+    if (UI.range === 'all' && UI.zoom === 'day') { const l = ganttList(), R = calcRange(l); if (R.n > 120) UI.zoom = 'week'; }
+    saveUI(); renderTools(); renderGantt({ focus: UI.range === 'all' ? undefined : today() });
+    if (UI.range === 'all') scrollToDate(today(), 120);
+  }));
+  $('#groupSel').addEventListener('change', e => { UI.group = e.target.value; saveUI(); renderAll(); });
+  $('#foldAll').addEventListener('click', () => { UI.collapsed = ganttRows(ganttList()).filter(r => r.type === 'group').map(r => r.key); saveUI(); renderAll(); });
+  $('#unfoldAll').addEventListener('click', () => { UI.collapsed = []; saveUI(); renderAll(); });
+  $('#fPast').addEventListener('change', e => { UI.past = e.target.checked; saveUI(); renderAll(); });
+  $('#fKw').addEventListener('input', e => { F.kw = e.target.value; renderAll(); });
   $('#fStatus').addEventListener('change', e => { F.status = e.target.value; renderAll(); });
   $('#fOwner').addEventListener('change', e => { F.owner = e.target.value; renderAll(); });
-  $('#fHide').addEventListener('change', e => { UI.hide = e.target.checked; saveUI(); renderAll(); });
-  $('#fGroup').addEventListener('change', e => { UI.group = e.target.checked; saveUI(); renderAll(); });
   $('#catChips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (!c) return; const id = c.dataset.cat; if (F.cats.has(id)) F.cats.delete(id); else F.cats.add(id); renderAll(); });
   $('#btnAdd').addEventListener('click', () => openEdit(null));
   $('#btnPrint').addEventListener('click', () => window.print());
+  $('#btnGuide').addEventListener('click', () => { UI.guide = false; UI.view = 'home'; saveUI(); renderAll(); window.scrollTo({ top: 0 }); });
+  $('#moreMenu').addEventListener('click', e => { if (e.target.closest('.menu button')) $('#moreMenu').open = false; });
+  document.addEventListener('click', e => { if (!e.target.closest('#moreMenu')) $('#moreMenu').open = false; });
   $('#eSave').addEventListener('click', saveEdit);
   $('#dlgEdit').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); saveEdit(); } });
   $('#eDel').addEventListener('click', () => { const t = taskById(editing); if (t && confirm(`確定刪除「${t.title}」？`)) deleteTasks([t.id]); });
@@ -910,10 +1132,13 @@ function bindChrome() {
   window.addEventListener('beforeunload', e => { if (gh.on() && (P.up.size || P.del.size || P.meta)) { flush(); e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && gh.on() && !P.up.size && !P.del.size && !P.meta) pull(true); });
   window.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.querySelector('dialog[open]')) { e.preventDefault(); $('#qa').focus(); } });
+  // 列印時把整條時間軸縮到一頁寬
+  window.addEventListener('beforeprint', () => { const inner = $('#gantt .g-inner'); if (inner && UI.view === 'gantt') inner.style.zoom = Math.min(1, 1000 / inner.scrollWidth); });
+  window.addEventListener('afterprint', () => { const inner = $('#gantt .g-inner'); if (inner) inner.style.zoom = ''; });
 }
 
 bindChrome(); bindView(); bindQuick(); bindBatch(); bindTpl(); bindQuotes(); bindIO(); bindSettings();
 renderAll();
 if (gh.on()) pull(true);
-window.__plan = { parseLine, parseWhen, csvToTasks, get data() { return data; } };   // 方便除錯與自動測試
+window.__plan = { parseLine, parseWhen, csvToTasks, G, UI, get data() { return data; } };   // 方便除錯與自動測試
 })();
