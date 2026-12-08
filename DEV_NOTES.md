@@ -1,6 +1,6 @@
 # 開發筆記（給接手的人 / 新的 Claude 對話先讀這份）
 
-最後更新：2026-12-02　目前進度：基本功能完成（約 60 分）＋管理員專區；接下來是細部功能、照片、排版、財務流水帳。
+最後更新：2026-12-08　目前進度：報價單基本功能＋管理員專區＋工作計畫（2026-12 新增）；接下來是細部功能、照片、排版、財務流水帳。
 
 ## 這是什麼
 樂燁文創（樂DAY）的網頁版報價單系統，取代原本的 Word 範本。純前端（`quote.html` / `style.css` / `app.js` / `config.js`，另有首頁與管理員專區，見下），沒有後端、沒有建置流程，直接改檔案就能上線。
@@ -13,13 +13,23 @@
 
 ## 網站結構與管理員專區（2026-12 新增）
 - `index.html`：公開首頁（占位頁，公司資料取自 `config.js`），頁底小字「管理員專區」→ `admin.html`。
-- `admin.html`：密碼登入；通過後為「管理中心」，功能卡片在檔內 `MODULES` 陣列（`ready:true` 才可點；財務流水帳目前 `ready:false`）。新增功能＝新增頁面＋在 `MODULES` 加一筆。
+- `admin.html`：密碼登入；通過後為「管理中心」，功能卡片在檔內 `MODULES` 陣列（`ready:true` 才可點；報價單系統、工作計畫已啟用，財務流水帳目前 `ready:false`）。新增功能＝新增頁面＋在 `MODULES` 加一筆。
 - `quote.html`：報價單系統（原 `index.html` 改名）。`<head>` 內載入 `admin-config.js`、`admin-auth.js` 並呼叫 `AdminAuth.requireLogin()`；沒登入會導向 `admin.html?next=quote.html`，並設 `window.__ADMIN_BLOCK`，`app.js` 開頭據此直接 return。**之後新增的管理頁都要照這樣加。**
 - `admin-auth.js`：PBKDF2-SHA256（20 萬次、加鹽，SubtleCrypto）驗證；登入紀錄綁定雜湊簽章（換密碼自動失效），sessionStorage 12 小時或 localStorage 7 天（`lq.admin`）；`next` 只接受 `MODULES` 內的頁面。
 - `admin-config.js`：`window.ADMIN_AUTH = {salt, iter, hash}`；`salt/hash` 為空＝未設定＝不上鎖。使用者用 `admin-setup.html` 自行產生內容並貼到 GitHub，**密碼不經過 Claude**。
 - 限制：這是前端門禁，不是伺服器端保護；真正保護資料的是私人資料儲存庫 + 權杖。要更強可用 Cloudflare Access。
 - 根網址 `/` 現在是首頁，不再是報價單；舊書籤要改到 `quote.html`（或從管理中心進入）。
 - 財務流水帳構想：沿用私人資料儲存庫模式（例如 `ledger/YYYY-MM.json`），共用 `app.js` 內 `gh` 模組的邏輯（可先抽成共用檔）。
+
+## 工作計畫（2026-12-08 新增）
+取代 Google 試算表「樂燁文創工作計畫」（項次／分類／項目／日期＋每天一欄的橫向表）。管理中心卡片「工作計畫」→ `plan.html`（`plan.css`、`plan.js`，純前端，不改動 `app.js` / `quote.html`）。
+- **登入門禁**：`plan.html` `<head>` 與 `quote.html` 相同（載入 `admin-config.js`、`admin-auth.js`、`requireLogin()`，沒登入設 `window.__ADMIN_BLOCK`，`plan.js` 開頭 return）。`admin.html` 的 `MODULES` 已加 `plan.html`。
+- **資料**：私人儲存庫 `quotation-data` 的單一檔案 `plan.json`：`{ v, cats[{id,name,color,kw[]}], tasks[{id,cat,title,start,end,time,status,owner,note,quote,series,srcQuote,srcKind,createdAt,updatedAt}], templates[{id,name,steps[{a,b?,cat,title}]}], holidays[] }`。日期都是 `YYYY-MM-DD` 字串。本機快取 `lp.plan`、待同步清單 `lp.pending`、畫面偏好 `lp.ui`。
+- **雲端**：共用報價單系統的 `lq.gh`（儲存庫＋權杖），`plan.js` 內有精簡版 `gh`（get / update / pullQuotes）。同步採「待同步清單」：每筆修改記下 id，1.2 秒後讀取雲端 → 只套用自己改過／刪除的項目 → 寫回，所以兩台電腦改不同項目不會互相覆蓋（同一項目後存者覆蓋）。未連線時照常使用，連線後會補送。權杖設定仍在報價單系統「設定 → 雲端儲存」，工作計畫沒有自己的設定欄位。
+- **功能**：快速新增（一行文字解析日期／時間／分類／@負責人／每週X／每月N日／共N次／到M/D，見 `parseLine` / `parseWhen`）、批次新增、甘特表（拖曳移動、拖兩端調長度、雙擊空白格新增、雙擊日期標頭切換休息日、短橫條標籤顯示在右側）、月曆、待辦清單（逾期／今天／明天…）、模板（相對天數 `-7 採購 備料`）、**從報價單匯入活動**（讀 `lq.quotes`，條件：總表「客戶同意」且活動日期時間可辨識；可同時建立活動後 7 天「確認尾款」提醒，已收全額不建；以 `srcQuote`＋`srcKind` 避免重複匯入）、匯入舊試算表 CSV（連續有填的日期合併成一條）、匯出 CSV（同原格式）／.ics／JSON 備份、列印（A4 橫向）。
+- **不會做的事**：不會寫入 `quotes/`、`customers.json`、`settings.json`；雲端取回的報價單只放記憶體，不覆蓋 `lq.quotes`。
+- **已知限制**：沒有內建國定假日（用雙擊日期標頭自行標示）；觸控裝置不能拖曳橫條（輕點開編輯）；自然語言解析只支援常見寫法，看不懂時預覽列會顯示判斷結果（沒日期會排今天並提示）。
+- **測試**：用 Playwright（Python）＋模擬 GitHub API 在對話環境測過（解析規則 16 項、新增／拖曳／編輯／篩選／月曆／清單／批次／模板／報價單匯入／CSV 匯入匯出／ICS／備份／兩台電腦同步與刪除／離線補送／手機版／登入門禁／列印）。測試檔未放進儲存庫。
 
 ## 編號規則
 `yymm` + 兩位序號：`261101` = 2026 年 11 月第 1 件，每月從 01 重算（超過 99 自動變三位）。按「列印」會自動儲存並用掉該編號，之後「新增」得到下一號。已刪除的號碼不重複使用（`settings.counters`）。改日期換月份時，未儲存且自動產生的編號會重算；手動改過的編號不再自動變動。
